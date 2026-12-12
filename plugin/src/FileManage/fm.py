@@ -111,7 +111,7 @@ def log(kind: str, text: str):
 
 
 async def punish(bot: Bot, group_id: int, user_id: int, why: str):
-    if not ops.available:
+    if not ops.available(user_id):
         return
     n = bump(group_id, user_id)
     step = STEPS[min(n, len(STEPS)) - 1]

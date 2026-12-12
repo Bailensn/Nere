@@ -71,7 +71,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
     word = words[0]
     await ops.recall(bot, event.message_id)
     log("recall", f"{event.group_id} {event.user_id} 撤回 {event.message_id} “{word}”")
-    if not ops.available:
+    if not ops.available(event.user_id):
         return
     n = bump(event.group_id, event.user_id)
     step = RULES[word][min(n, len(RULES[word])) - 1]
