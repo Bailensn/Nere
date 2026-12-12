@@ -14,6 +14,7 @@ from nonebot.message import run_postprocessor
 
 from plugin.src.BannedWords import bw  # noqa: F401  导入即注册违禁词 matcher
 from plugin.src.FileManage import fm  # noqa: F401  导入即注册群文件 matcher
+from plugin.src.LinkQRs import lqs  # noqa: F401  导入即注册链接 / 二维码 matcher
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORT_DIR = ROOT / "log" / "error_reports"

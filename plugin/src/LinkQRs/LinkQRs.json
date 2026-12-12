@@ -1,0 +1,11 @@
+{
+  "links": {
+    "enabled": true,
+    "allow": []
+  },
+  "qr": {
+    "enabled": true,
+    "max_bytes": 8388608,
+    "max_images": 3
+  }
+}
