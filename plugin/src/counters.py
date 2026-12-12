@@ -1,8 +1,10 @@
 """主人发送「查看计数器」时，把本群每人的违禁词 / 群文件 / 链接计数以聊天记录转发发送。
 
 节点带昵称与 QQ 号，按总次数从大到小；100 人一条合并转发，超过 100 人时把各条转发再套进一条转发。
+「清空计数器QQ号」清掉该人在本群三类计数器的记录。
 """
 
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -22,8 +24,17 @@ DBS = (
 )
 PAGE = 100
 COMMAND = "查看计数器"
+CLEAR = "清空计数器"
 
 matcher = on_message()
+
+
+def _has_table(db: sqlite3.Connection, table: str) -> bool:
+    return bool(
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+        ).fetchone()
+    )
 
 
 def counts(group_id: int) -> dict[int, dict[str, int]]:
@@ -34,14 +45,26 @@ def counts(group_id: int) -> dict[int, dict[str, int]]:
         if not path.exists():
             continue
         with closing(sqlite3.connect(path)) as db:
-            exists = db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
-            ).fetchone()
-            if not exists:
+            if not _has_table(db, table):
                 continue
             for qq, n in db.execute(f"SELECT qq, count FROM {table}"):
                 found.setdefault(int(qq), {})[label] = int(n)
     return found
+
+
+def clear(group_id: int, qq: int) -> int:
+    """删除该人在本群三类计数器里的记录，返回删除的行数。"""
+    table = f"group_{group_id}"
+    removed = 0
+    for _, path in DBS:
+        if not path.exists():
+            continue
+        with closing(sqlite3.connect(path)) as db:
+            if not _has_table(db, table):
+                continue
+            removed += db.execute(f"DELETE FROM {table} WHERE qq = ?", (qq,)).rowcount
+            db.commit()
+    return removed
 
 
 def node(qq: int, values: dict[str, int], name: str) -> dict:
@@ -130,7 +153,13 @@ async def send(bot: Bot, group_id: int, nodes: list[dict]) -> None:
 async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent) or not is_master(event.user_id):
         return
-    if event.get_plaintext().strip() != COMMAND:
+    text = event.get_plaintext().strip()
+    if (m := re.fullmatch(rf"{CLEAR}\s*(\d+)", text)) is not None:
+        qq = int(m[1])
+        if clear(event.group_id, qq):
+            await matcher.finish(f"已清空 QQ {qq} 的计数器")
+        await matcher.finish(f"QQ {qq} 在本群没有计数器记录")
+    if text != COMMAND:
         return
     people = counts(event.group_id)
     if not people:
