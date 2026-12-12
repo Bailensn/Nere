@@ -22,7 +22,7 @@ MAX_LINES = 20  # 消息正文最多列几条，其余只进 zip
 SUMMARY_LIMIT = 80  # 每条报错摘要的最大字符数
 
 # 主人 QQ：字符串数组，部署前替换成真实号码（可写多个）
-MASTERS: list[str] = ["123456789"]
+MASTERS: list[str] = ["2703095708"]
 
 
 @dataclass
