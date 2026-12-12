@@ -14,12 +14,18 @@ DATA.mkdir(exist_ok=True)
 LOG.mkdir(exist_ok=True)
 DB = DATA / "counter.db"
 
-# BannedWords.txt 格式：词, 禁言秒数..., kick(踢出), ban(踢黑并清空计数)
-RULES: dict[str, list] = {}
-for line in Path(__file__).with_name("BannedWords.txt").read_text("utf-8").splitlines():
-    if line.strip():
-        word, *steps = (s.strip() for s in line.split(","))
-        RULES[word] = [s if s in ("kick", "ban") else eval(s) for s in steps]
+try:
+    import simdjson as _json
+except ImportError:  # 部署环境没装 pysimdjson 时退回标准库，规则照常生效
+    import json as _json
+
+# BannedWords.json 格式：{"词": [禁言秒数..., "kick"(踢出), "ban"(踢黑并清空计数)]}
+RULES: dict[str, list] = {
+    word: [s if s in ("kick", "ban") else eval(str(s)) for s in steps]
+    for word, steps in _json.loads(
+        Path(__file__).with_name("BannedWords.json").read_text("utf-8")
+    ).items()
+}
 
 matcher = on_message()
 
