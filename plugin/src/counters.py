@@ -1,6 +1,6 @@
 """主人发送「查看计数器」时，把本群每人的违禁词 / 群文件 / 链接计数以聊天记录转发发送。
 
-每人一个节点；超过 50 人分页，每页一条合并转发。
+按总次数从大到小，每人一个节点；100 人一条合并转发，超过 100 人时把各条转发再套进一条转发。
 """
 
 import sqlite3
@@ -20,16 +20,16 @@ DBS = (
     ("群文件", DATA / "file_counter.db"),
     ("链接", DATA / "linkqr_counter.db"),
 )
-PAGE = 50
+PAGE = 100
 COMMAND = "查看计数器"
 
 matcher = on_message()
 
 
-def counts(group_id: int) -> dict[int, list[str]]:
-    """{qq: ["违禁词 2 次", ...]}，只收本群有记录的人。"""
+def counts(group_id: int) -> dict[int, dict[str, int]]:
+    """{qq: {"违禁词": 2, ...}}，只收本群有记录的人。"""
     table = f"group_{group_id}"
-    found: dict[int, list[str]] = {}
+    found: dict[int, dict[str, int]] = {}
     for label, path in DBS:
         if not path.exists():
             continue
@@ -39,20 +39,52 @@ def counts(group_id: int) -> dict[int, list[str]]:
             ).fetchone()
             if not exists:
                 continue
-            for qq, n in db.execute(f"SELECT qq, count FROM {table} ORDER BY qq"):
-                found.setdefault(int(qq), []).append(f"{label} {int(n)} 次")
+            for qq, n in db.execute(f"SELECT qq, count FROM {table}"):
+                found.setdefault(int(qq), {})[label] = int(n)
     return found
 
 
-def node(qq: int, lines: list[str]) -> dict:
+def node(qq: int, values: dict[str, int]) -> dict:
+    text = "\n".join(f"{k} {v} 次" for k, v in values.items())
     return {
         "type": "node",
         "data": {
             "user_id": str(qq),
             "nickname": str(qq),
-            "content": [{"type": "text", "data": {"text": "\n".join(lines)}}],
+            "content": [{"type": "text", "data": {"text": text}}],
         },
     }
+
+
+def wrapper(bot: Bot, page: int, message_id) -> dict:
+    """外层转发里的一个节点：内容是指向该页合并转发的 forward。"""
+    return {
+        "type": "node",
+        "data": {
+            "user_id": str(bot.self_id),
+            "nickname": f"第 {page} 页",
+            "content": [{"type": "forward", "data": {"id": str(message_id)}}],
+        },
+    }
+
+
+async def send(bot: Bot, group_id: int, nodes: list[dict]) -> None:
+    pages = [nodes[i : i + PAGE] for i in range(0, len(nodes), PAGE)]
+    if len(pages) == 1:
+        await bot.send_group_forward_msg(group_id=group_id, messages=pages[0])
+        return
+    ids = []
+    for page in pages:
+        resp = await bot.send_group_forward_msg(group_id=group_id, messages=page)
+        mid = resp.get("message_id") if isinstance(resp, dict) else None
+        if mid is None:  # 拿不到 id 就套不了外层，剩下的分页按普通转发补发
+            for rest in pages[len(ids) + 1 :]:
+                await bot.send_group_forward_msg(group_id=group_id, messages=rest)
+            return
+        ids.append(mid)
+    await bot.send_group_forward_msg(
+        group_id=group_id, messages=[wrapper(bot, i, m) for i, m in enumerate(ids, 1)]
+    )
 
 
 @matcher.handle()
@@ -64,8 +96,5 @@ async def _(bot: Bot, event: GroupMessageEvent):
     people = counts(event.group_id)
     if not people:
         await matcher.finish("本群暂无计数器记录")
-    nodes = [node(qq, lines) for qq, lines in sorted(people.items())]
-    for i in range(0, len(nodes), PAGE):
-        await bot.send_group_forward_msg(
-            group_id=event.group_id, messages=nodes[i : i + PAGE]
-        )
+    ranked = sorted(people.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))
+    await send(bot, event.group_id, [node(qq, values) for qq, values in ranked])
