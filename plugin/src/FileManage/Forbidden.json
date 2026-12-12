@@ -1,5 +1,5 @@
 {
-  "extensions": [".apk", ".exe", ".js", ".html", ".zip"],
+  "extensions": [".apk", ".exe", ".js", ".html", ".zip", ".7z", ".tar", ".gz"],
   "no_extension": true,
   "min_size": "1G"
 }
