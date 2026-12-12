@@ -5,6 +5,7 @@ from pathlib import Path
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
+from plugin.src.forward import iter_forward
 from plugin.src.guard import is_admin_or_owner
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -49,8 +50,16 @@ def log(kind: str, text: str):
 async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent):
         return
+    if await is_admin_or_owner(bot, event):
+        return
     words = detect(event.get_plaintext())
-    if not words or await is_admin_or_owner(bot, event):
+    if not words:
+        async for segments in iter_forward(bot, event.message):
+            text = "".join(s["data"].get("text", "") for s in segments if s["type"] == "text")
+            words = detect(text)
+            if words:
+                break
+    if not words:
         return
     word = words[0]
     await bot.delete_msg(message_id=event.message_id)

@@ -1,4 +1,4 @@
-"""群文件检测：命中 Forbidden.txt 的群文件会被删除（撤回），并按次数阶梯禁言/踢黑。
+"""群文件检测：命中 Forbidden.json 的群文件会被删除（撤回），并按次数阶梯禁言/踢黑。
 
 全程不发送任何消息，只写 log/ 下的日志；违规次数持久化在 data/file_counter.db。
 """
@@ -15,6 +15,7 @@ from nonebot.adapters.onebot.v11 import (
     GroupUploadNoticeEvent,
 )
 
+from plugin.src.forward import iter_forward
 from plugin.src.guard import is_admin_or_owner
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -28,20 +29,25 @@ STEPS = [60 * 60, 24 * 60 * 60, "ban"]
 
 SIZE_UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 
-# Forbidden.txt 格式：逗号分隔，后缀（.apk）、空项（无后缀文件）或大小阈值（>=1G）
-EXTS: set[str] = set()
-NO_EXT = False
-MIN_SIZE = 0
-for token in Path(__file__).with_name("Forbidden.txt").read_text("utf-8").split(","):
-    token = token.strip()
-    if not token:
-        NO_EXT = True
-        continue
-    matched = re.fullmatch(r">=\s*(\d+(?:\.\d+)?)\s*([KMGT]?)B?", token, re.I)
-    if matched:
-        MIN_SIZE = int(float(matched.group(1)) * SIZE_UNITS[matched.group(2).upper()])
-    else:
-        EXTS.add("." + token.lstrip(".").lower())
+try:
+    import simdjson as _json
+except ImportError:  # 部署环境没装 pysimdjson 时退回标准库，规则照常生效
+    import json as _json
+
+
+def parse_size(value) -> int:
+    """支持 1073741824、"1G"、">=1G" 三种写法。"""
+    if isinstance(value, (int, float)):
+        return int(value)
+    matched = re.fullmatch(r"(?:>=\s*)?(\d+(?:\.\d+)?)\s*([KMGT]?)B?", str(value).strip(), re.I)
+    return int(float(matched.group(1)) * SIZE_UNITS[matched.group(2).upper()]) if matched else 0
+
+
+# Forbidden.json 格式：{"extensions": [".apk", ...], "no_extension": true, "min_size": "1G"}
+CONFIG = _json.loads(Path(__file__).with_name("Forbidden.json").read_text("utf-8"))
+EXTS: set[str] = {"." + str(ext).strip().lstrip(".").lower() for ext in CONFIG.get("extensions", [])}
+NO_EXT = bool(CONFIG.get("no_extension", False))
+MIN_SIZE = parse_size(CONFIG.get("min_size", 0))
 
 notice_matcher = on_notice()
 message_matcher = on_message()
@@ -142,29 +148,50 @@ async def _(bot: Bot, event: GroupUploadNoticeEvent):
     await punish(bot, event.group_id, event.user_id, f"上传群文件 “{file.name}”（{reason}）")
 
 
+def file_info(data: dict):
+    name = str(data.get("file_name") or data.get("file") or data.get("name") or "")
+    if not name:
+        return None
+    return (
+        name,
+        to_int(data.get("file_size") or data.get("size")),
+        data.get("file_id") or data.get("id"),
+        data.get("busid"),
+    )
+
+
+async def handle_file(bot: Bot, event: GroupMessageEvent, info, source: str) -> bool:
+    name, size, file_id, busid = info
+    reason = detect(name, size)
+    if not reason:
+        return False
+    await bot.delete_msg(message_id=event.message_id)
+    deleted = bool(file_id) and await delete_file(
+        bot, event.group_id, str(file_id), to_int(busid)
+    )
+    log(
+        "recall",
+        f"{event.group_id} {event.user_id} 撤回{source} {event.message_id} “{name}”（{reason}）"
+        + ("，已删除" if deleted else ""),
+    )
+    await punish(bot, event.group_id, event.user_id, f"{source} “{name}”（{reason}）")
+    return True
+
+
 @message_matcher.handle()
 async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent) or event.user_id == event.self_id:
         return
-    for seg in event.message:
-        if seg.type != "file":
-            continue
-        data = seg.data
-        name = str(data.get("file_name") or data.get("file") or data.get("name") or "")
-        if not name:
-            continue
-        reason = detect(name, to_int(data.get("file_size") or data.get("size")))
-        if not reason or await is_admin_or_owner(bot, event):
-            continue
-        await bot.delete_msg(message_id=event.message_id)
-        file_id, busid = data.get("file_id") or data.get("id"), data.get("busid")
-        deleted = bool(file_id) and await delete_file(
-            bot, event.group_id, str(file_id), to_int(busid)
-        )
-        log(
-            "recall",
-            f"{event.group_id} {event.user_id} 撤回文件消息 {event.message_id} “{name}”（{reason}）"
-            + ("，已删除" if deleted else ""),
-        )
-        await punish(bot, event.group_id, event.user_id, f"发送文件 “{name}”（{reason}）")
+    if await is_admin_or_owner(bot, event):
         return
+    for seg in event.message:
+        if seg.type == "file":
+            info = file_info(seg.data)
+            if info and await handle_file(bot, event, info, "文件消息"):
+                return
+    async for segments in iter_forward(bot, event.message):
+        for seg in segments:
+            if seg["type"] == "file":
+                info = file_info(seg["data"])
+                if info and await handle_file(bot, event, info, "转发中的文件"):
+                    return
