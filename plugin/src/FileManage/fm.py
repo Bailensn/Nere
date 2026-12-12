@@ -111,16 +111,15 @@ def log(kind: str, text: str):
 
 
 async def punish(bot: Bot, group_id: int, user_id: int, why: str):
-    if not ops.available(user_id):
+    if not ops.available(group_id, user_id):
         return
     n = bump(group_id, user_id)
     step = STEPS[min(n, len(STEPS)) - 1]
     if step == "ban":
-        await ops.ban(bot, group_id, user_id)
-        reset(group_id, user_id)
-        log("ban", f"{group_id} {user_id} 第{n}次 踢黑（{why}），计数器已清空")
-    else:
-        await ops.mute(bot, group_id, user_id, step)
+        if await ops.ban(bot, group_id, user_id):
+            reset(group_id, user_id)
+            log("ban", f"{group_id} {user_id} 第{n}次 踢黑（{why}），计数器已清空")
+    elif await ops.mute(bot, group_id, user_id, step):
         log("mute", f"{group_id} {user_id} 第{n}次 禁言{step}秒（{why}）")
 
 

@@ -69,19 +69,18 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if not words:
         return
     word = words[0]
-    await ops.recall(bot, event.message_id)
-    log("recall", f"{event.group_id} {event.user_id} 撤回 {event.message_id} “{word}”")
-    if not ops.available(event.user_id):
+    if await ops.recall(bot, event.message_id):
+        log("recall", f"{event.group_id} {event.user_id} 撤回 {event.message_id} “{word}”")
+    if not ops.available(event.group_id, event.user_id):
         return
     n = bump(event.group_id, event.user_id)
     step = RULES[word][min(n, len(RULES[word])) - 1]
     if step == "kick":
-        await ops.kick(bot, event.group_id, event.user_id)
-        log("kick", f"{event.group_id} {event.user_id} 第{n}次 踢出")
+        if await ops.kick(bot, event.group_id, event.user_id):
+            log("kick", f"{event.group_id} {event.user_id} 第{n}次 踢出")
     elif step == "ban":
-        await ops.ban(bot, event.group_id, event.user_id)
-        reset(event.group_id, event.user_id)
-        log("ban", f"{event.group_id} {event.user_id} 第{n}次 踢黑，计数器已清空")
-    else:
-        await ops.mute(bot, event.group_id, event.user_id, step)
+        if await ops.ban(bot, event.group_id, event.user_id):
+            reset(event.group_id, event.user_id)
+            log("ban", f"{event.group_id} {event.user_id} 第{n}次 踢黑，计数器已清空")
+    elif await ops.mute(bot, event.group_id, event.user_id, step):
         log("mute", f"{event.group_id} {event.user_id} 第{n}次 禁言{step}秒")
