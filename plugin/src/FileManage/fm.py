@@ -28,12 +28,14 @@ STEPS = [60 * 60, 24 * 60 * 60, "ban"]
 
 SIZE_UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 
-# Forbidden.txt 格式：逗号分隔，后缀（.apk）或大小阈值（>=1G）
+# Forbidden.txt 格式：逗号分隔，后缀（.apk）、空项（无后缀文件）或大小阈值（>=1G）
 EXTS: set[str] = set()
+NO_EXT = False
 MIN_SIZE = 0
 for token in Path(__file__).with_name("Forbidden.txt").read_text("utf-8").split(","):
     token = token.strip()
     if not token:
+        NO_EXT = True
         continue
     matched = re.fullmatch(r">=\s*(\d+(?:\.\d+)?)\s*([KMGT]?)B?", token, re.I)
     if matched:
@@ -76,6 +78,8 @@ def detect(name: str, size: int) -> str | None:
     for ext in sorted(EXTS, key=len, reverse=True):
         if lower.endswith(ext) or base.endswith(ext):
             return f"后缀 {ext}"
+    if NO_EXT and not Path(name).suffix:
+        return "无后缀"
     if MIN_SIZE and size >= MIN_SIZE:
         return f"大小 {human_size(size)}"
     return None
