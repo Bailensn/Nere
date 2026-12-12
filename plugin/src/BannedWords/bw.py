@@ -1,4 +1,5 @@
 import sqlite3
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -29,6 +30,9 @@ RULES: dict[str, list] = {
 
 matcher = on_message()
 
+COOLDOWN = 15  # 禁言 / 踢出 / 踢黑 这类操作 15 秒内只执行一次，多的忽略；撤回不受此限
+_last_punish = 0.0
+
 
 def detect(text: str) -> list[str]:
     return [w for w in RULES if w in text]
@@ -54,6 +58,7 @@ def log(kind: str, text: str):
 
 @matcher.handle()
 async def _(bot: Bot, event: GroupMessageEvent):
+    global _last_punish
     if not isinstance(event, GroupMessageEvent):
         return
     if await is_admin_or_owner(bot, event):
@@ -70,6 +75,10 @@ async def _(bot: Bot, event: GroupMessageEvent):
     word = words[0]
     await bot.delete_msg(message_id=event.message_id)
     log("recall", f"{event.group_id} {event.user_id} 撤回 {event.message_id} “{word}”")
+    now = time.monotonic()
+    if now - _last_punish < COOLDOWN:
+        return
+    _last_punish = now
     n = bump(event.group_id, event.user_id)
     step = RULES[word][min(n, len(RULES[word])) - 1]
     if step == "kick":
