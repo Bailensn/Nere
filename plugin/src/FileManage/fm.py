@@ -17,6 +17,7 @@ from nonebot.adapters.onebot.v11 import (
 
 from plugin.src.forward import iter_forward
 from plugin.src.guard import is_admin_or_owner
+from plugin.src.ops import ops
 
 ROOT = Path(__file__).resolve().parents[3]
 DATA, LOG = ROOT / "data", ROOT / "log"
@@ -109,25 +110,17 @@ def log(kind: str, text: str):
         f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}\n")
 
 
-async def delete_file(bot: Bot, group_id: int, file_id: str, busid: int) -> bool:
-    try:
-        await bot.call_api(
-            "delete_group_file", group_id=group_id, file_id=file_id, busid=busid
-        )
-    except Exception:
-        return False
-    return True
-
-
 async def punish(bot: Bot, group_id: int, user_id: int, why: str):
+    if not ops.available:
+        return
     n = bump(group_id, user_id)
     step = STEPS[min(n, len(STEPS)) - 1]
     if step == "ban":
-        await bot.set_group_kick(group_id=group_id, user_id=user_id, reject_add_request=True)
+        await ops.ban(bot, group_id, user_id)
         reset(group_id, user_id)
         log("ban", f"{group_id} {user_id} 第{n}次 踢黑（{why}），计数器已清空")
     else:
-        await bot.set_group_ban(group_id=group_id, user_id=user_id, duration=step)
+        await ops.mute(bot, group_id, user_id, step)
         log("mute", f"{group_id} {user_id} 第{n}次 禁言{step}秒（{why}）")
 
 
@@ -139,7 +132,7 @@ async def _(bot: Bot, event: GroupUploadNoticeEvent):
     reason = detect(file.name, file.size)
     if not reason or await is_admin_or_owner(bot, event):
         return
-    deleted = await delete_file(bot, event.group_id, file.id, file.busid)
+    deleted = await ops.recall_file(bot, event.group_id, file.id, file.busid)
     log(
         "recall",
         f"{event.group_id} {event.user_id} 撤回群文件 “{file.name}”（{reason}）"
@@ -165,8 +158,8 @@ async def handle_file(bot: Bot, event: GroupMessageEvent, info, source: str) -> 
     reason = detect(name, size)
     if not reason:
         return False
-    await bot.delete_msg(message_id=event.message_id)
-    deleted = bool(file_id) and await delete_file(
+    await ops.recall(bot, event.message_id)
+    deleted = bool(file_id) and await ops.recall_file(
         bot, event.group_id, str(file_id), to_int(busid)
     )
     log(

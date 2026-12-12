@@ -1,5 +1,4 @@
 import sqlite3
-import time
 from datetime import datetime
 from pathlib import Path
 
@@ -8,6 +7,7 @@ from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
 from plugin.src.forward import iter_forward
 from plugin.src.guard import is_admin_or_owner
+from plugin.src.ops import ops
 
 ROOT = Path(__file__).resolve().parents[3]
 DATA, LOG = ROOT / "data", ROOT / "log"
@@ -29,9 +29,6 @@ RULES: dict[str, list] = {
 }
 
 matcher = on_message()
-
-COOLDOWN = 15  # 禁言 / 踢出 / 踢黑 这类操作 15 秒内只执行一次，多的忽略；撤回不受此限
-_last_punish = 0.0
 
 
 def detect(text: str) -> list[str]:
@@ -58,7 +55,6 @@ def log(kind: str, text: str):
 
 @matcher.handle()
 async def _(bot: Bot, event: GroupMessageEvent):
-    global _last_punish
     if not isinstance(event, GroupMessageEvent):
         return
     if await is_admin_or_owner(bot, event):
@@ -73,21 +69,19 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if not words:
         return
     word = words[0]
-    await bot.delete_msg(message_id=event.message_id)
+    await ops.recall(bot, event.message_id)
     log("recall", f"{event.group_id} {event.user_id} 撤回 {event.message_id} “{word}”")
-    now = time.monotonic()
-    if now - _last_punish < COOLDOWN:
+    if not ops.available:
         return
-    _last_punish = now
     n = bump(event.group_id, event.user_id)
     step = RULES[word][min(n, len(RULES[word])) - 1]
     if step == "kick":
-        await bot.set_group_kick(group_id=event.group_id, user_id=event.user_id, reject_add_request=False)
+        await ops.kick(bot, event.group_id, event.user_id)
         log("kick", f"{event.group_id} {event.user_id} 第{n}次 踢出")
     elif step == "ban":
-        await bot.set_group_kick(group_id=event.group_id, user_id=event.user_id, reject_add_request=True)
+        await ops.ban(bot, event.group_id, event.user_id)
         reset(event.group_id, event.user_id)
         log("ban", f"{event.group_id} {event.user_id} 第{n}次 踢黑，计数器已清空")
     else:
-        await bot.set_group_ban(group_id=event.group_id, user_id=event.user_id, duration=step)
+        await ops.mute(bot, event.group_id, event.user_id, step)
         log("mute", f"{event.group_id} {event.user_id} 第{n}次 禁言{step}秒")
