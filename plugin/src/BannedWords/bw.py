@@ -1,31 +1,67 @@
+import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
-WORDS = Path(__file__).with_name("BannedWords.txt").read_text("utf-8").split()
+ROOT = Path(__file__).resolve().parents[3]
+DATA, LOG = ROOT / "data", ROOT / "log"
+DATA.mkdir(exist_ok=True)
+LOG.mkdir(exist_ok=True)
+DB = DATA / "counter.db"
 
-# 第 1/2/3 次：30分钟 / 5小时 / 1天；第 4 次踢出（不加黑名单）
-BAN_SECONDS = (30 * 60, 5 * 3600, 24 * 3600)
-counts: dict[int, int] = {}
+# BannedWords.txt 格式：词, 禁言秒数..., kick(踢出), ban(踢黑并清空计数)
+RULES: dict[str, list] = {}
+for line in Path(__file__).with_name("BannedWords.txt").read_text("utf-8").splitlines():
+    if line.strip():
+        word, *steps = (s.strip() for s in line.split(","))
+        RULES[word] = [s if s in ("kick", "ban") else eval(s) for s in steps]
 
 matcher = on_message()
 
 
 def detect(text: str) -> list[str]:
-    return [w for w in WORDS if w in text]
+    return [w for w in RULES if w in text]
+
+
+def bump(group_id: int, qq: int) -> int:
+    table = f"group_{group_id}"
+    with sqlite3.connect(DB) as db:
+        db.execute(f"CREATE TABLE IF NOT EXISTS {table} (qq INTEGER PRIMARY KEY, count INTEGER NOT NULL)")
+        db.execute(f"INSERT INTO {table} VALUES (?, 1) ON CONFLICT(qq) DO UPDATE SET count = count + 1", (qq,))
+        return db.execute(f"SELECT count FROM {table} WHERE qq = ?", (qq,)).fetchone()[0]
+
+
+def reset(group_id: int, qq: int):
+    with sqlite3.connect(DB) as db:
+        db.execute(f"DELETE FROM group_{group_id} WHERE qq = ?", (qq,))
+
+
+def log(kind: str, text: str):
+    with (LOG / f"{kind}.log").open("a", encoding="utf-8") as f:
+        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}\n")
 
 
 @matcher.handle()
 async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent):
         return
-    if not detect(event.get_plaintext()):
+    words = detect(event.get_plaintext())
+    if not words:
         return
+    word = words[0]
     await bot.delete_msg(message_id=event.message_id)
-    counts[event.user_id] = counts.get(event.user_id, 0) + 1
-    n = counts[event.user_id]
-    if n <= 3:
-        await bot.set_group_ban(group_id=event.group_id, user_id=event.user_id, duration=BAN_SECONDS[n - 1])
-    else:
+    log("recall", f"{event.group_id} {event.user_id} 撤回 {event.message_id} “{word}”")
+    n = bump(event.group_id, event.user_id)
+    step = RULES[word][min(n, len(RULES[word])) - 1]
+    if step == "kick":
         await bot.set_group_kick(group_id=event.group_id, user_id=event.user_id, reject_add_request=False)
+        log("kick", f"{event.group_id} {event.user_id} 第{n}次 踢出")
+    elif step == "ban":
+        await bot.set_group_kick(group_id=event.group_id, user_id=event.user_id, reject_add_request=True)
+        reset(event.group_id, event.user_id)
+        log("ban", f"{event.group_id} {event.user_id} 第{n}次 踢黑，计数器已清空")
+    else:
+        await bot.set_group_ban(group_id=event.group_id, user_id=event.user_id, duration=step)
+        log("mute", f"{event.group_id} {event.user_id} 第{n}次 禁言{step}秒")

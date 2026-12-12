@@ -10,3 +10,7 @@ wheels/
 .venv
 
 /docs
+
+# 运行时数据与日志
+/data/
+/log/
