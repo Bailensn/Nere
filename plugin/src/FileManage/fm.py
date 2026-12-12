@@ -15,6 +15,8 @@ from nonebot.adapters.onebot.v11 import (
     GroupUploadNoticeEvent,
 )
 
+from plugin.src.guard import is_admin_or_owner
+
 ROOT = Path(__file__).resolve().parents[3]
 DATA, LOG = ROOT / "data", ROOT / "log"
 DATA.mkdir(exist_ok=True)
@@ -58,11 +60,21 @@ def human_size(size: int) -> str:
     return f"{size}B"
 
 
+def strip_numeric_tail(name: str) -> str:
+    """去掉末尾的纯数字后缀：app.apk.1 -> app.apk，x.zip.001 -> x.zip。"""
+    while True:
+        stem, dot, tail = name.rpartition(".")
+        if not dot or not tail.isdigit() or not stem:
+            return name
+        name = stem
+
+
 def detect(name: str, size: int) -> str | None:
     """命中规则时返回原因，未命中返回 None。"""
     lower = name.lower()
-    for ext in EXTS:
-        if lower.endswith(ext):
+    base = strip_numeric_tail(lower)
+    for ext in sorted(EXTS, key=len, reverse=True):
+        if lower.endswith(ext) or base.endswith(ext):
             return f"后缀 {ext}"
     if MIN_SIZE and size >= MIN_SIZE:
         return f"大小 {human_size(size)}"
@@ -115,7 +127,7 @@ async def _(bot: Bot, event: GroupUploadNoticeEvent):
         return
     file = event.file
     reason = detect(file.name, file.size)
-    if not reason:
+    if not reason or await is_admin_or_owner(bot, event):
         return
     deleted = await delete_file(bot, event.group_id, file.id, file.busid)
     log(
@@ -138,7 +150,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
         if not name:
             continue
         reason = detect(name, to_int(data.get("file_size") or data.get("size")))
-        if not reason:
+        if not reason or await is_admin_or_owner(bot, event):
             continue
         await bot.delete_msg(message_id=event.message_id)
         file_id, busid = data.get("file_id") or data.get("id"), data.get("busid")

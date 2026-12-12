@@ -5,6 +5,8 @@ from pathlib import Path
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
+from plugin.src.guard import is_admin_or_owner
+
 ROOT = Path(__file__).resolve().parents[3]
 DATA, LOG = ROOT / "data", ROOT / "log"
 DATA.mkdir(exist_ok=True)
@@ -48,7 +50,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent):
         return
     words = detect(event.get_plaintext())
-    if not words:
+    if not words or await is_admin_or_owner(bot, event):
         return
     word = words[0]
     await bot.delete_msg(message_id=event.message_id)

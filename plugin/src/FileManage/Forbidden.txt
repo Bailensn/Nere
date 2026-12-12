@@ -1,1 +1,1 @@
-.apk, .exe, .js, .html, .zip, >=1G
+.apk, .exe, .js, .html, .zip, .1, >=1G
