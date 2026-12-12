@@ -44,10 +44,11 @@ def parse_size(value) -> int:
     return int(float(matched.group(1)) * SIZE_UNITS[matched.group(2).upper()]) if matched else 0
 
 
-# Forbidden.json 格式：{"extensions": [".apk", ...], "no_extension": true, "min_size": "1G"}
+# Forbidden.json 格式：{"extensions": [".apk", ...], "no_extension": true, "lazy": true, "min_size": "1G"}
 CONFIG = _json.loads(Path(__file__).with_name("Forbidden.json").read_text("utf-8"))
 EXTS: set[str] = {"." + str(ext).strip().lstrip(".").lower() for ext in CONFIG.get("extensions", [])}
 NO_EXT = bool(CONFIG.get("no_extension", False))
+LAZY = bool(CONFIG.get("lazy", True))  # 懒惰识别：文件名里带 .apk 就算，不要求在结尾
 MIN_SIZE = parse_size(CONFIG.get("min_size", 0))
 
 notice_matcher = on_notice()
@@ -83,7 +84,8 @@ def detect(name: str, size: int) -> str | None:
     lower = name.lower()
     base = strip_numeric_tail(lower)
     for ext in sorted(EXTS, key=len, reverse=True):
-        if lower.endswith(ext) or base.endswith(ext):
+        hit = ext in lower if LAZY else (lower.endswith(ext) or base.endswith(ext))
+        if hit:
             return f"后缀 {ext}"
     if NO_EXT and not Path(name).suffix:
         return "无后缀"
