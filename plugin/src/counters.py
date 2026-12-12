@@ -1,6 +1,6 @@
 """主人发送「查看计数器」时，把本群每人的违禁词 / 群文件 / 链接计数以聊天记录转发发送。
 
-按总次数从大到小，每人一个节点；100 人一条合并转发，超过 100 人时把各条转发再套进一条转发。
+节点带昵称与 QQ 号，按总次数从大到小；100 人一条合并转发，超过 100 人时把各条转发再套进一条转发。
 """
 
 import sqlite3
@@ -44,16 +44,33 @@ def counts(group_id: int) -> dict[int, dict[str, int]]:
     return found
 
 
-def node(qq: int, values: dict[str, int]) -> dict:
-    text = "\n".join(f"{k} {v} 次" for k, v in values.items())
+def node(qq: int, values: dict[str, int], name: str) -> dict:
+    lines = ([f"昵称：{name}"] if name else []) + [f"QQ：{qq}"]
+    lines += [f"{k} {v} 次" for k, v in values.items()]
     return {
         "type": "node",
         "data": {
             "user_id": str(qq),
-            "nickname": str(qq),
-            "content": [{"type": "text", "data": {"text": text}}],
+            "nickname": name or str(qq),
+            "content": [{"type": "text", "data": {"text": "\n".join(lines)}}],
         },
     }
+
+
+async def names(bot: Bot, group_id: int) -> dict[int, str]:
+    """{qq: 群名片 / 昵称}；接口失败时返回空表，节点里只显示 QQ。"""
+    try:
+        members = await bot.get_group_member_list(group_id=group_id)
+    except Exception:
+        return {}
+    found: dict[int, str] = {}
+    for member in members or []:
+        try:
+            qq = int(member["user_id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        found[qq] = str(member.get("card") or member.get("nickname") or "")
+    return found
 
 
 def wrapper(bot: Bot, page: int, message_id) -> dict:
@@ -97,4 +114,9 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if not people:
         await matcher.finish("本群暂无计数器记录")
     ranked = sorted(people.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))
-    await send(bot, event.group_id, [node(qq, values) for qq, values in ranked])
+    name_of = await names(bot, event.group_id)
+    await send(
+        bot,
+        event.group_id,
+        [node(qq, values, name_of.get(qq, "")) for qq, values in ranked],
+    )
