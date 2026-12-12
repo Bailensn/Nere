@@ -1,10 +1,17 @@
-"""群主 / 管理员免检。"""
+"""主人 / 群主 / 管理员身份判断。"""
 
 from nonebot.adapters.onebot.v11 import (
     Bot,
     GroupMessageEvent,
     GroupUploadNoticeEvent,
 )
+
+# 主人 QQ（字符串数组）
+MASTERS: list[str] = ["2703095708"]
+
+
+def is_master(user_id: int) -> bool:
+    return str(user_id) in MASTERS
 
 
 async def is_admin_or_owner(bot: Bot, event) -> bool:

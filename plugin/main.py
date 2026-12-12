@@ -15,15 +15,14 @@ from nonebot.message import run_postprocessor
 from plugin.src.BannedWords import bw  # noqa: F401  导入即注册违禁词 matcher
 from plugin.src.FileManage import fm  # noqa: F401  导入即注册群文件 matcher
 from plugin.src.LinkQRs import lqs  # noqa: F401  导入即注册链接 / 二维码 matcher
+from plugin.src import counters  # noqa: F401  导入即注册计数器查看 matcher
+from plugin.src.guard import MASTERS
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORT_DIR = ROOT / "log" / "error_reports"
 WINDOW = 60  # 秒：每分钟最多发一条汇总，凑满这一分钟的报错
 MAX_LINES = 20  # 消息正文最多列几条，其余只进 zip
 SUMMARY_LIMIT = 80  # 每条报错摘要的最大字符数
-
-# 主人 QQ（字符串数组）
-MASTERS: list[str] = ["2703095708"]
 
 
 @dataclass
