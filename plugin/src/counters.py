@@ -45,7 +45,7 @@ def counts(group_id: int) -> dict[int, dict[str, int]]:
 
 
 def node(qq: int, values: dict[str, int], name: str) -> dict:
-    lines = ([f"昵称：{name}"] if name else []) + [f"QQ：{qq}"]
+    lines = [f"昵称：{name or '未知'}", f"QQ：{qq}"]
     lines += [f"{k} {v} 次" for k, v in values.items()]
     return {
         "type": "node",
@@ -57,19 +57,41 @@ def node(qq: int, values: dict[str, int], name: str) -> dict:
     }
 
 
-async def names(bot: Bot, group_id: int) -> dict[int, str]:
-    """{qq: 群名片 / 昵称}；接口失败时返回空表，节点里只显示 QQ。"""
+async def member_names(bot: Bot, group_id: int) -> dict[int, str]:
+    """{qq: 群名片 / 昵称}；接口失败时返回空表。"""
     try:
         members = await bot.get_group_member_list(group_id=group_id)
     except Exception:
         return {}
     found: dict[int, str] = {}
     for member in members or []:
+        if not isinstance(member, dict):
+            continue
         try:
             qq = int(member["user_id"])
         except (KeyError, TypeError, ValueError):
             continue
-        found[qq] = str(member.get("card") or member.get("nickname") or "")
+        found[qq] = str(member.get("card") or member.get("nickname") or "").strip()
+    return found
+
+
+async def stranger_name(bot: Bot, qq: int) -> str:
+    """成员列表里没有的人，按 QQ 号查资料拿昵称。"""
+    try:
+        info = await bot.get_stranger_info(user_id=qq)
+    except Exception:
+        return ""
+    if not isinstance(info, dict):
+        return ""
+    return str(info.get("nickname") or info.get("card") or "").strip()
+
+
+async def display_names(bot: Bot, group_id: int, qqs) -> dict[int, str]:
+    """成员列表优先；查不到的人再按 QQ 号搜索。"""
+    found = await member_names(bot, group_id)
+    for qq in qqs:
+        if not found.get(qq):
+            found[qq] = await stranger_name(bot, qq)
     return found
 
 
@@ -114,7 +136,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if not people:
         await matcher.finish("本群暂无计数器记录")
     ranked = sorted(people.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))
-    name_of = await names(bot, event.group_id)
+    name_of = await display_names(bot, event.group_id, people)
     await send(
         bot,
         event.group_id,
