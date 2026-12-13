@@ -27,3 +27,8 @@ async def is_admin_or_owner(bot: Bot, event) -> bool:
             return False
         return info.get("role") in ("owner", "admin")
     return False
+
+
+async def is_exempt(bot: Bot, event) -> bool:
+    """主人 / 群主 / 管理员都免检。"""
+    return is_master(event.user_id) or await is_admin_or_owner(bot, event)

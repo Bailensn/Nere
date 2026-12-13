@@ -6,7 +6,7 @@ from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
 from plugin.src.forward import iter_forward
-from plugin.src.guard import is_admin_or_owner
+from plugin.src.guard import is_exempt
 from plugin.src.ops import ops
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -57,7 +57,7 @@ def log(kind: str, text: str):
 async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent):
         return
-    if await is_admin_or_owner(bot, event):
+    if await is_exempt(bot, event):
         return
     words = detect(event.get_plaintext())
     if not words:

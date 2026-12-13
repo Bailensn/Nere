@@ -25,7 +25,7 @@ from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 from nonebot.log import logger
 
 from plugin.src.forward import iter_forward, normalize
-from plugin.src.guard import is_admin_or_owner
+from plugin.src.guard import is_exempt
 from plugin.src.ops import ops
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -283,7 +283,7 @@ async def punish(bot: Bot, group_id: int, user_id: int, why: str):
 async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent) or event.user_id == event.self_id:
         return
-    if await is_admin_or_owner(bot, event):
+    if await is_exempt(bot, event):
         return
 
     hit: tuple[str, str] | None = None

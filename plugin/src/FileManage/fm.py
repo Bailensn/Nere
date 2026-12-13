@@ -16,7 +16,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 
 from plugin.src.forward import iter_forward
-from plugin.src.guard import is_admin_or_owner
+from plugin.src.guard import is_exempt
 from plugin.src.ops import ops
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -131,7 +131,7 @@ async def _(bot: Bot, event: GroupUploadNoticeEvent):
         return
     file = event.file
     reason = detect(file.name, file.size)
-    if not reason or await is_admin_or_owner(bot, event):
+    if not reason or await is_exempt(bot, event):
         return
     deleted = await ops.recall_file(bot, event.group_id, file.id, file.busid)
     log(
@@ -176,7 +176,7 @@ async def handle_file(bot: Bot, event: GroupMessageEvent, info, source: str) -> 
 async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent) or event.user_id == event.self_id:
         return
-    if await is_admin_or_owner(bot, event):
+    if await is_exempt(bot, event):
         return
     for seg in event.message:
         if seg.type == "file":
