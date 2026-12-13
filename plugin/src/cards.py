@@ -228,26 +228,28 @@ async def _rebuild(
     )
 
 
-def _split_utf8(data: str, limit: int) -> list[str]:
-    """按 UTF-8 字节数切分，避免切断多字节字符。"""
-    parts: list[str] = []
-    buf: list[str] = []
-    size = 0
-    for char in data:
-        width = len(char.encode("utf-8"))
-        if buf and size + width > limit:
-            parts.append("".join(buf))
-            buf = []
+def _group_nodes(nodes: list, meta: dict, limit: int) -> list[list]:
+    """按节点分组，保证每组序列化后是一份有效 JSON。"""
+    groups: list[list] = []
+    current: list = []
+    for node in nodes:
+        probe = {**meta, "part": 1, "parts": 1, "nodes": [*current, node]}
+        try:
+            size = len(json.dumps(probe, ensure_ascii=False, indent=2, default=str).encode("utf-8"))
+        except Exception:
             size = 0
-        buf.append(char)
-        size += width
-    if buf:
-        parts.append("".join(buf))
-    return parts
+        if current and size > limit:
+            groups.append(current)
+            current = [node]
+        else:
+            current.append(node)
+    if current:
+        groups.append(current)
+    return groups
 
 
 async def _debug(bot: Bot, event: GroupMessageEvent) -> None:
-    """把回复的合并转发原始数据打成 zip 私聊给主人，用于确认协议端字段。"""
+    """把回复的合并转发原始数据私聊给主人：短的发 json，长的按节点分组打包成 zip。"""
     reply = event.reply
     if reply is None:
         await matcher.finish("请回复要查的消息")
@@ -258,26 +260,26 @@ async def _debug(bot: Bot, event: GroupMessageEvent) -> None:
     total = len(nodes)
     if not total:
         await matcher.finish("没有取到节点")
-    payload = {
+    meta = {
         "message_id": reply.message_id,
         "forward_id": seg.data.get("id"),
         "total": total,
-        "nodes": nodes,
     }
-    try:
-        data = json.dumps(payload, ensure_ascii=False, indent=2, default=str)
-    except Exception:
-        data = repr(payload)
+    data = json.dumps({**meta, "nodes": nodes}, ensure_ascii=False, indent=2, default=str)
     DEBUG_DIR.mkdir(parents=True, exist_ok=True)
     if len(data.encode("utf-8")) <= DEBUG_LIMIT:
         path = DEBUG_DIR / f"forward_{reply.message_id}.json"
         path.write_text(data, encoding="utf-8")
     else:
+        groups = _group_nodes(nodes, meta, DEBUG_LIMIT)
         path = DEBUG_DIR / f"forward_{reply.message_id}.zip"
-        parts = _split_utf8(data, DEBUG_LIMIT)
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-            for index, part in enumerate(parts, 1):
-                zf.writestr(f"part_{index:02d}.txt", part)
+            for index, group in enumerate(groups, 1):
+                part = {**meta, "part": index, "parts": len(groups), "nodes": group}
+                zf.writestr(
+                    f"part_{index:02d}.json",
+                    json.dumps(part, ensure_ascii=False, indent=2, default=str),
+                )
     try:
         await bot.send_private_msg(
             user_id=event.user_id, message=f"{reply.message_id}\n共有 {total} 项数据"
