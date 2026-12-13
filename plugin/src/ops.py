@@ -4,7 +4,7 @@
 撤回 / 删文件不受限；禁言 / 踢出 / 踢黑 按（群, QQ）计 15 秒冷却，同一群里同一个 QQ
 冷却内多的直接忽略，不同 QQ、不同群互不影响。
 
-踢出 / 踢黑成功后，后台从最新消息往前遍历群历史，撤回这个人发过的全部消息。
+踢出 / 踢黑成功后，后台只遍历当前群的历史，撤回这个人发过的全部消息。
 
 调接口失败（比如 bot 不是管理员、目标已不在群）只返回 False，不抛异常，事件继续处理。
 """
@@ -103,7 +103,7 @@ class Ops:
         task.add_done_callback(self._tasks.discard)
 
     async def _recall_sent(self, bot: Bot, group_id: int, user_id: int):
-        """从最新消息往前遍历群历史，撤回该人发过的消息。"""
+        """只从当前群的最新消息往前遍历，撤回该人发过的消息。"""
         recalled = pages = 0
         capped = False
         try:
