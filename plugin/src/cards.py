@@ -1,12 +1,12 @@
 """主人发送「查名片」并回复消息时，把发送者的名片发出去。
 
 普通消息直接发一张联系人卡片；合并转发逐条换成发送者的卡片再重建转发，
-嵌套转发同样递归重建；优先上传成转发资源后引用，协议端不支持上传时退回单独发送。
+嵌套转发同样递归重建：先单独发到机器人自己的私聊，再用它的消息 id 引用到外层节点。
 同一层里转发节点排在卡片前面，像文件管理器里的文件夹和文件。
 """
 
 from nonebot import on_message
-from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, Message, MessageSegment
+from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageSegment
 from nonebot.log import logger
 
 from plugin.src.forward import normalize
@@ -108,20 +108,20 @@ async def _send(bot: Bot, group_id: int, nodes: list[dict]) -> tuple[bool, str]:
     return True, ref
 
 
-async def _ref(bot: Bot, group_id: int, nodes: list[dict]) -> str:
-    """优先上传成转发资源（不发消息）拿引用 id，协议端不支持时退回发送。"""
-    if not nodes:
-        return ""
+async def _send_private(bot: Bot, nodes: list[dict]) -> tuple[bool, str]:
+    """把内层转发发到机器人自己的私聊，避免在群里多出一条。"""
+    target = _int(bot.self_id)
+    if not nodes or target <= 0:
+        return False, ""
     try:
-        resp = await bot.upload_forward_msg(group_id=group_id, messages=nodes)
-    except Exception:
-        resp = None
-    if isinstance(resp, dict):
-        ref = str(resp.get("res_id") or resp.get("forward_id") or "")
-        if ref:
-            return ref
-    sent, ref = await _send(bot, group_id, nodes)
-    return ref if sent else ""
+        resp = await bot.send_private_forward_msg(user_id=target, messages=nodes)
+    except Exception as exc:
+        logger.warning(f"查名片: 发送内层转发到私聊失败: {exc}")
+        return False, ""
+    if not isinstance(resp, dict):
+        return True, ""
+    ref = str(resp.get("message_id") or resp.get("forward_id") or resp.get("res_id") or "")
+    return True, ref
 
 
 async def _build(
@@ -136,12 +136,7 @@ async def _build(
     for node in await _fetch(bot, data):
         qq, name = _sender(node)
         raw = _content(node)
-        if isinstance(raw, str):
-            try:
-                raw = Message(raw)
-            except Exception:
-                raw = [{"type": "text", "data": {"text": raw}}]
-        elif isinstance(raw, dict):
+        if isinstance(raw, dict):
             raw = [raw]
         nested = [seg for seg in normalize(raw) if seg["type"] == "forward"]
         built = False
@@ -151,8 +146,8 @@ async def _build(
                 if inner_id in path:
                     continue
                 inner = await _build(bot, group_id, seg["data"], depth + 1, path)
-                ref = await _ref(bot, group_id, inner)
-                if ref:
+                sent, ref = await _send_private(bot, inner)
+                if sent and ref:
                     folders.append(_folder(qq or _int(bot.self_id), name, ref))
                     built = True
         if not built and qq > 0:

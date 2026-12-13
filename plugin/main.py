@@ -15,9 +15,13 @@ from nonebot.message import run_postprocessor
 from plugin.src.BannedWords import bw  # noqa: F401  导入即注册违禁词 matcher
 from plugin.src.FileManage import fm  # noqa: F401  导入即注册群文件 matcher
 from plugin.src.LinkQRs import lqs  # noqa: F401  导入即注册链接 / 二维码 matcher
-from plugin.src import cards  # noqa: F401  导入即注册查名片 matcher
 from plugin.src import counters  # noqa: F401  导入即注册计数器查看 matcher
 from plugin.src.guard import MASTERS
+
+try:
+    from plugin.src import cards  # noqa: F401  导入即注册查名片 matcher
+except Exception:
+    logger.exception("加载查名片模块失败，已跳过")
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORT_DIR = ROOT / "log" / "error_reports"

@@ -17,6 +17,11 @@ description: 在本仓库（Nere，NoneBot2 + OneBot v11 群管理机器人）�
 - `log/`：运行日志，按类型分文件，不进 git。
 - `__pycache__/`、`*.py[oc]`、build/dist、`.venv` 已在 `.gitignore` 忽略。
 
+## 环境
+
+- 运行环境：LuckyLillia（LLBot）作 OneBot v11 协议端，NoneBot2 作框架。
+- 不要下载文件（依赖、安装包、源码包等）；只用仓库现有代码和本机已有环境排查。
+
 ## 入口与加载
 
 - `bot.py`：`nonebot.init()`、注册 OneBot v11 适配器、加载 `plugin.main`、`nonebot.run()`。
