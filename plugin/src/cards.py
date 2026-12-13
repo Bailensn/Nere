@@ -1,8 +1,8 @@
 """主人发送「查名片」并回复消息时，把发送者的名片发出去。
 
 普通消息直接发一条 QQ 昵称 + QQ 号的文本名片；合并转发逐条换成文本名片再重建转发，
-嵌套转发同样递归重建：先单独发到机器人自己的私聊，再用它的消息 id 引用到外层节点。
-同一层里转发节点排在卡片前面，像文件管理器里的文件夹和文件。
+同一个人只发一次名片。嵌套转发同样递归重建：先单独发到机器人自己的私聊，
+再用它的消息 id 引用到外层节点。同一层里转发节点排在卡片前面，像文件管理器里的文件夹和文件。
 """
 
 from nonebot import on_message
@@ -123,9 +123,14 @@ async def _send_private(bot: Bot, nodes: list[dict]) -> tuple[bool, str]:
 
 
 async def _build(
-    bot: Bot, group_id: int, data: dict, depth: int, path: frozenset[str]
+    bot: Bot,
+    group_id: int,
+    data: dict,
+    depth: int,
+    path: frozenset[str],
+    seen: set[int],
 ) -> list[dict]:
-    """重建一条合并转发的节点列表；嵌套转发先处理并排在卡片前面。"""
+    """重建一条合并转发的节点列表；嵌套转发先处理并排在卡片前面，同一个人只收一次。"""
     forward_id = str(data.get("id") or "")
     if forward_id:
         path = path | {forward_id}
@@ -143,12 +148,13 @@ async def _build(
                 inner_id = str(seg["data"].get("id") or "")
                 if inner_id in path:
                     continue
-                inner = await _build(bot, group_id, seg["data"], depth + 1, path)
+                inner = await _build(bot, group_id, seg["data"], depth + 1, path, seen)
                 sent, ref = await _send_private(bot, inner)
                 if sent and ref:
                     folders.append(_folder(qq or _int(bot.self_id), name, ref))
                     built = True
-        if not built and qq > 0:
+        if not built and qq > 0 and qq not in seen:
+            seen.add(qq)
             cards.append(_card(qq, name))
     return folders + cards
 
@@ -157,7 +163,9 @@ async def _rebuild(
     bot: Bot, group_id: int, data: dict, depth: int, path: frozenset[str]
 ) -> tuple[bool, str]:
     """重建并发送一条合并转发，返回（是否发出, 新转发的引用 id）。"""
-    return await _send(bot, group_id, await _build(bot, group_id, data, depth, path))
+    return await _send(
+        bot, group_id, await _build(bot, group_id, data, depth, path, set())
+    )
 
 
 @matcher.handle()
