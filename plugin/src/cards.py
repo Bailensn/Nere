@@ -1,12 +1,12 @@
 """主人发送「查名片」并回复消息时，把发送者的名片发出去。
 
-普通消息直接发一张联系人卡片；合并转发逐条换成发送者的卡片再重建转发，
+普通消息直接发一条 QQ 昵称 + QQ 号的文本名片；合并转发逐条换成文本名片再重建转发，
 嵌套转发同样递归重建：先单独发到机器人自己的私聊，再用它的消息 id 引用到外层节点。
 同一层里转发节点排在卡片前面，像文件管理器里的文件夹和文件。
 """
 
 from nonebot import on_message
-from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageSegment
+from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 from nonebot.log import logger
 
 from plugin.src.forward import normalize
@@ -36,8 +36,12 @@ def _node(qq: int, name: str, content: list[dict]) -> dict:
     }
 
 
+def _text(qq: int, name: str) -> str:
+    return f"昵称：{name or '未知'}\nQQ：{qq}"
+
+
 def _card(qq: int, name: str) -> dict:
-    return _node(qq, name, [{"type": "contact", "data": {"type": "qq", "id": str(qq)}}])
+    return _node(qq, name, [{"type": "text", "data": {"text": _text(qq, name)}}])
 
 
 def _folder(qq: int, name: str, forward_id: str) -> dict:
@@ -71,17 +75,11 @@ def _sender(node) -> tuple[int, str]:
     if node.get("type") == "node":
         data = node.get("data") or {}
         qq = data.get("user_id") or data.get("uin")
-        name = data.get("card") or data.get("nickname") or data.get("name") or ""
+        name = data.get("nickname") or data.get("name") or ""
         return _int(qq), str(name).strip()
     sender = node.get("sender") or {}
     qq = sender.get("user_id") or node.get("user_id") or node.get("uin")
-    name = (
-        sender.get("card")
-        or sender.get("nickname")
-        or node.get("card")
-        or node.get("nickname")
-        or ""
-    )
+    name = sender.get("nickname") or node.get("nickname") or ""
     return _int(qq), str(name).strip()
 
 
@@ -176,7 +174,8 @@ async def _(bot: Bot, event: GroupMessageEvent):
         qq = _int(reply.sender.user_id)
         if qq <= 0:
             await matcher.finish("查不到发送者")
-        await matcher.finish(MessageSegment.contact_user(qq))
+        name = str(reply.sender.nickname or "").strip()
+        await matcher.finish(_text(qq, name))
     for seg in forwards:
         sent, _ = await _rebuild(bot, event.group_id, seg.data, 0, frozenset())
         if sent:
