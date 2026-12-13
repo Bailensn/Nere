@@ -1,9 +1,9 @@
 """主人发送「查名片」并回复消息时，把发送者的名片发出去。
 
-普通消息直接发一张联系人卡片；合并转发里的联系人卡片会显示成转发者，
-所以转发节点改用文本名片，QQ 不可靠时按昵称从本群成员里补，补不到就写未知。
-同一个人只发一次名片，嵌套转发同样递归重建：先单独发到机器人自己的私聊，
-再用它的消息 id 引用到外层节点。同一层里转发节点排在卡片前面，像文件管理器里的文件夹和文件。
+普通消息和合并转发节点都用推荐联系人卡片；QQ 不可靠时按昵称从本群成员里补，
+补不到才退回「昵称 + QQ 未知」的文本。同一个人只发一次名片，
+嵌套转发同样递归重建：先单独发到机器人自己的私聊，再用它的消息 id 引用到外层节点。
+同一层里转发节点排在卡片前面，像文件管理器里的文件夹和文件。
 """
 
 import json
@@ -51,7 +51,11 @@ def _text(qq: int, name: str) -> str:
 
 
 def _card(qq: int, name: str, sender: int) -> dict:
-    return _node(qq or sender, name, [{"type": "text", "data": {"text": _text(qq, name)}}])
+    if qq > 0:
+        return _node(
+            qq, name, [{"type": "contact", "data": {"type": "qq", "id": str(qq)}}]
+        )
+    return _node(sender, name, [{"type": "text", "data": {"text": _text(qq, name)}}])
 
 
 def _folder(qq: int, name: str, forward_id: str) -> dict:
