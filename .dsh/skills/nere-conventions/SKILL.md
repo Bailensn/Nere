@@ -10,6 +10,7 @@ description: 在本仓库（Nere，NoneBot2 + OneBot v11 群管理机器人）�
 ## Git
 
 - 提交用仓库本地身份 `Bailensn <bailensnn@gmail.com>`，不用全局身份。
+- 功能实现完自行 commit，不要 push。
 
 ## 目录
 
