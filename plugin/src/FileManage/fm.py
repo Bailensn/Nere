@@ -16,7 +16,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 
 from plugin.src.forward import iter_forward
-from plugin.src.guard import is_exempt
+from plugin.src.guard import is_exempt, is_master
 from plugin.src.ops import ops
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -128,6 +128,8 @@ async def punish(bot: Bot, group_id: int, user_id: int, why: str):
 @notice_matcher.handle()
 async def _(bot: Bot, event: GroupUploadNoticeEvent):
     if not isinstance(event, GroupUploadNoticeEvent) or event.user_id == event.self_id:
+        return
+    if is_master(event.user_id):
         return
     file = event.file
     reason = detect(file.name, file.size)
