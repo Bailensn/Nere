@@ -224,7 +224,7 @@ async def _rebuild(
 
 
 async def _debug(bot: Bot, event: GroupMessageEvent) -> None:
-    """把回复的合并转发前两个节点原始数据私聊给主人，用于确认协议端字段。"""
+    """把回复的合并转发全部节点逐条私聊给主人，用于确认协议端字段。"""
     reply = event.reply
     if reply is None:
         await matcher.finish("请回复要查的消息")
@@ -232,18 +232,24 @@ async def _debug(bot: Bot, event: GroupMessageEvent) -> None:
     if seg is None:
         await matcher.finish("请回复合并转发")
     nodes = await _fetch(bot, seg.data)
-    try:
-        sample = json.dumps(nodes[:2], ensure_ascii=False, indent=2)
-    except Exception:
-        sample = repr(nodes[:2])
-    text = f"节点 {len(nodes)} 条，前 {min(2, len(nodes))} 条原始数据：\n{sample}"
-    if len(text) > 3500:
-        text = text[:3499] + "…"
-    try:
-        await bot.send_private_msg(user_id=event.user_id, message=text)
-    except Exception as exc:
-        logger.warning(f"查名片调试发送失败: {exc}")
-        await matcher.finish("私聊发送失败，看日志")
+    total = len(nodes)
+    if not total:
+        await matcher.finish("没有取到节点")
+    for index, node in enumerate(nodes, 1):
+        try:
+            body = json.dumps(node, ensure_ascii=False, indent=2, default=str)
+        except Exception:
+            body = repr(node)
+        text = f"第 {index}/{total} 条：\n{body}"
+        parts = [text[i : i + 2800] for i in range(0, len(text), 2800)]
+        for part_index, part in enumerate(parts, 1):
+            if len(parts) > 1:
+                part = f"（{part_index}/{len(parts)}）\n{part}"
+            try:
+                await bot.send_private_msg(user_id=event.user_id, message=part)
+            except Exception as exc:
+                logger.warning(f"查名片调试发送失败: {exc}")
+                await matcher.finish(f"第 {index} 条发送失败")
 
 
 @matcher.handle()
