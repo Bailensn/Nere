@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 
 DBS = (
-    ("违禁词", DATA / "counter.db"),
+    ("违禁词", DATA / "bannedwords_counter.db"),
     ("群文件", DATA / "file_counter.db"),
     ("链接", DATA / "linkqr_counter.db"),
 )

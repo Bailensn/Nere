@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 DATA, LOG = ROOT / "data", ROOT / "log"
 DATA.mkdir(exist_ok=True)
 LOG.mkdir(exist_ok=True)
-DB = DATA / "counter.db"
+DB = DATA / "bannedwords_counter.db"
 
 try:
     import simdjson as _json
