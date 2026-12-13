@@ -167,9 +167,16 @@ async def _build(
         path = path | {forward_id}
     folders: list[dict] = []
     cards: list[dict] = []
-    for node in await _fetch(bot, data):
-        qq, name = _sender(node)
-        if qq <= 0 or qq == sender:
+    parsed = [(_sender(node), node) for node in await _fetch(bot, data)]
+    names_by_qq: dict[int, set[str]] = {}
+    for (qq, name), _ in parsed:
+        if qq > 0 and name:
+            names_by_qq.setdefault(qq, set()).add(name)
+    # 同一个 QQ 对上多个昵称，说明是协议端补的占位号，不能当真
+    bad = {qq for qq, values in names_by_qq.items() if len(values) > 1}
+    fallback = 0 if sender in bad else sender
+    for (qq, name), node in parsed:
+        if qq <= 0 or qq == sender or qq in bad:
             qq = names.get(name, 0)
         raw = _content(node)
         if isinstance(raw, dict):
@@ -186,12 +193,12 @@ async def _build(
                 )
                 sent, ref = await _send_private(bot, inner)
                 if sent and ref:
-                    folders.append(_folder(qq or sender, name, ref))
+                    folders.append(_folder(qq or fallback, name, ref))
                     built = True
         key = qq or f"name:{name}"
         if not built and (qq > 0 or name) and key not in seen:
             seen.add(key)
-            cards.append(_card(qq, name, sender))
+            cards.append(_card(qq, name, fallback))
     return folders + cards
 
 
