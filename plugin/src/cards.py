@@ -7,6 +7,8 @@
 """
 
 import json
+import zipfile
+from pathlib import Path
 
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageSegment
@@ -19,6 +21,9 @@ COMMAND = "查名片"
 DEBUG = "查名片调试"
 MAX_DEPTH = 8  # 嵌套转发最多展开几层，再深就改发该节点发送者的名片
 ANON_QQ = 1094950020  # QQ 匿名合并转发的占位号
+ROOT = Path(__file__).resolve().parents[2]
+DEBUG_DIR = ROOT / "log" / "forward_debug"
+DEBUG_LIMIT = 50 * 1024  # JSON 超过 50KB 就分段打包
 
 matcher = on_message()
 
@@ -223,8 +228,26 @@ async def _rebuild(
     )
 
 
+def _split_utf8(data: str, limit: int) -> list[str]:
+    """按 UTF-8 字节数切分，避免切断多字节字符。"""
+    parts: list[str] = []
+    buf: list[str] = []
+    size = 0
+    for char in data:
+        width = len(char.encode("utf-8"))
+        if buf and size + width > limit:
+            parts.append("".join(buf))
+            buf = []
+            size = 0
+        buf.append(char)
+        size += width
+    if buf:
+        parts.append("".join(buf))
+    return parts
+
+
 async def _debug(bot: Bot, event: GroupMessageEvent) -> None:
-    """把回复的合并转发全部节点逐条私聊给主人，用于确认协议端字段。"""
+    """把回复的合并转发原始数据打成 zip 私聊给主人，用于确认协议端字段。"""
     reply = event.reply
     if reply is None:
         await matcher.finish("请回复要查的消息")
@@ -235,21 +258,43 @@ async def _debug(bot: Bot, event: GroupMessageEvent) -> None:
     total = len(nodes)
     if not total:
         await matcher.finish("没有取到节点")
-    for index, node in enumerate(nodes, 1):
-        try:
-            body = json.dumps(node, ensure_ascii=False, indent=2, default=str)
-        except Exception:
-            body = repr(node)
-        text = f"第 {index}/{total} 条：\n{body}"
-        parts = [text[i : i + 2800] for i in range(0, len(text), 2800)]
-        for part_index, part in enumerate(parts, 1):
-            if len(parts) > 1:
-                part = f"（{part_index}/{len(parts)}）\n{part}"
-            try:
-                await bot.send_private_msg(user_id=event.user_id, message=part)
-            except Exception as exc:
-                logger.warning(f"查名片调试发送失败: {exc}")
-                await matcher.finish(f"第 {index} 条发送失败")
+    payload = {
+        "message_id": reply.message_id,
+        "forward_id": seg.data.get("id"),
+        "total": total,
+        "nodes": nodes,
+    }
+    try:
+        data = json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+    except Exception:
+        data = repr(payload)
+    DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+    if len(data.encode("utf-8")) <= DEBUG_LIMIT:
+        path = DEBUG_DIR / f"forward_{reply.message_id}.json"
+        path.write_text(data, encoding="utf-8")
+    else:
+        path = DEBUG_DIR / f"forward_{reply.message_id}.zip"
+        parts = _split_utf8(data, DEBUG_LIMIT)
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for index, part in enumerate(parts, 1):
+                zf.writestr(f"part_{index:02d}.txt", part)
+    try:
+        await bot.send_private_msg(
+            user_id=event.user_id, message=f"{reply.message_id}\n共有 {total} 项数据"
+        )
+    except Exception as exc:
+        logger.warning(f"查名片调试发送失败: {exc}")
+        await matcher.finish("私聊发送失败")
+    try:
+        await bot.call_api(
+            "upload_private_file",
+            user_id=event.user_id,
+            file=str(path),
+            name=path.name,
+        )
+    except Exception as exc:
+        logger.warning(f"查名片调试文件发送失败: {exc}")
+        await matcher.finish("文件发送失败")
 
 
 @matcher.handle()
