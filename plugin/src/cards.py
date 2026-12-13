@@ -15,6 +15,7 @@ from plugin.src.guard import is_master
 
 COMMAND = "查名片"
 MAX_DEPTH = 8  # 嵌套转发最多展开几层，再深就改发该节点发送者的名片
+ANON_QQ = 1094950020  # QQ 匿名合并转发的占位号
 
 matcher = on_message()
 
@@ -174,9 +175,9 @@ async def _build(
             names_by_qq.setdefault(qq, set()).add(name)
     # 同一个 QQ 对上多个昵称，说明是协议端补的占位号，不能当真
     bad = {qq for qq, values in names_by_qq.items() if len(values) > 1}
-    fallback = 0 if sender in bad else sender
+    fallback = 0 if sender == ANON_QQ or sender in bad else sender
     for (qq, name), node in parsed:
-        if qq <= 0 or qq == sender or qq in bad:
+        if qq <= 0 or qq == sender or qq == ANON_QQ or qq in bad:
             qq = names.get(name, 0)
         raw = _content(node)
         if isinstance(raw, dict):
