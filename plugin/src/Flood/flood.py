@@ -1,4 +1,4 @@
-"""刷屏检测：同一用户连续发送相同 / 嵌套重复的消息达到阈值时，撤回从开始刷屏到当前的所有消息，并按违禁词阶梯处罚。
+"""刷屏检测：同一用户连续发送相同 / 嵌套重复的消息达到阈值时，先按违禁词阶梯处罚，再并发撤回从开始刷屏到当前的所有消息。
 
 图片按张数算；纯表情消息（没有文字）和文字消息按条数算，文字先取最小重复单元再比较，
 所以“67❤️”和“67❤️67❤️67❤️...”算同一种。相邻两次发言间隔超过 window 秒就重新计数。
@@ -6,6 +6,7 @@
 违规次数持久化在 data/flood_counter.db。
 """
 
+import asyncio
 import sqlite3
 import time
 import unicodedata
@@ -26,6 +27,7 @@ DB = DATA / "flood_counter.db"
 
 # 与违禁词阶梯一致：第 1 次禁言 30 分钟，第 2 次 5 小时，第 3 次 1 天，第 4 次踢出，第 5 次踢黑
 STEPS = [30 * 60, 5 * 3600, 24 * 3600, "kick", "ban"]
+RECALL_WORKERS = 5  # 撤回时最多同时发几个请求
 
 try:
     import simdjson as _json
@@ -100,6 +102,17 @@ def log(kind: str, text: str):
         f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}\n")
 
 
+async def recall_all(bot: Bot, message_ids: list[int]) -> int:
+    """并发撤回这一轮消息，最多同时 RECALL_WORKERS 个请求。"""
+    sem = asyncio.Semaphore(RECALL_WORKERS)
+
+    async def one(message_id: int) -> bool:
+        async with sem:
+            return await ops.recall(bot, message_id)
+
+    return sum(await asyncio.gather(*(one(message_id) for message_id in message_ids)))
+
+
 async def punish(bot: Bot, group_id: int, user_id: int, reason: str):
     if not ops.available(group_id, user_id):
         return
@@ -140,11 +153,10 @@ async def _(bot: Bot, event: GroupMessageEvent):
         return
     STREAKS.pop(key, None)
     reason = why(kind, value, count)
-    recalled = 0
-    for message_id in ids:
-        recalled += await ops.recall(bot, message_id)
+    # 先处罚再撤回，限流挡住的处罚也照样清掉这一轮
+    await punish(bot, event.group_id, event.user_id, reason)
+    recalled = await recall_all(bot, ids)
     log(
         "recall",
         f"{event.group_id} {event.user_id} 撤回刷屏消息 {recalled}/{len(ids)} 条（{reason}）",
     )
-    await punish(bot, event.group_id, event.user_id, reason)
