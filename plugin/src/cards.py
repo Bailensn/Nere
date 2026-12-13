@@ -1,12 +1,12 @@
 """主人发送「查名片」并回复消息时，把发送者的名片发出去。
 
-普通消息直接发一条 QQ 昵称 + QQ 号的文本名片；合并转发逐条换成文本名片再重建转发，
+普通消息直接发一张联系人卡片；合并转发逐条换成联系人卡片再重建转发，
 同一个人只发一次名片。嵌套转发同样递归重建：先单独发到机器人自己的私聊，
 再用它的消息 id 引用到外层节点。同一层里转发节点排在卡片前面，像文件管理器里的文件夹和文件。
 """
 
 from nonebot import on_message
-from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
+from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageSegment
 from nonebot.log import logger
 
 from plugin.src.forward import normalize
@@ -36,12 +36,8 @@ def _node(qq: int, name: str, content: list[dict]) -> dict:
     }
 
 
-def _text(qq: int, name: str) -> str:
-    return f"昵称：{name or '未知'}\nQQ：{qq}"
-
-
 def _card(qq: int, name: str) -> dict:
-    return _node(qq, name, [{"type": "text", "data": {"text": _text(qq, name)}}])
+    return _node(qq, name, [{"type": "contact", "data": {"type": "qq", "id": str(qq)}}])
 
 
 def _folder(qq: int, name: str, forward_id: str) -> dict:
@@ -182,8 +178,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
         qq = _int(reply.sender.user_id)
         if qq <= 0:
             await matcher.finish("查不到发送者")
-        name = str(reply.sender.nickname or "").strip()
-        await matcher.finish(_text(qq, name))
+        await matcher.finish(MessageSegment.contact_user(qq))
     for seg in forwards:
         sent, _ = await _rebuild(bot, event.group_id, seg.data, 0, frozenset())
         if sent:
