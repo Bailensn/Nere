@@ -16,6 +16,7 @@ from plugin.src.BannedWords import bw  # noqa: F401  导入即注册违禁词 ma
 from plugin.src.FileManage import fm  # noqa: F401  导入即注册群文件 matcher
 from plugin.src.LinkQRs import lqs  # noqa: F401  导入即注册链接 / 二维码 matcher
 from plugin.src import counters  # noqa: F401  导入即注册计数器查看 matcher
+from plugin.src import export  # noqa: F401  导入即注册数据导出 matcher
 from plugin.src.guard import MASTERS
 
 try:
