@@ -12,21 +12,22 @@ from nonebot.log import logger
 from nonebot.matcher import Matcher
 from nonebot.message import run_postprocessor
 
-from plugin.src.BannedWords import bw  # noqa: F401  导入即注册违禁词 matcher
-from plugin.src.FileManage import fm  # noqa: F401  导入即注册群文件 matcher
-from plugin.src.LinkQRs import lqs  # noqa: F401  导入即注册链接 / 二维码 matcher
-from plugin.src import counters  # noqa: F401  导入即注册计数器查看 matcher
-from plugin.src import export  # noqa: F401  导入即注册数据导出 matcher
+from plugin.src.BannedWords import bw
+from plugin.src.FileManage import fm
+from plugin.src.Flood import flood
+from plugin.src.LinkQRs import lqs
+from plugin.src import counters
+from plugin.src import export
 from plugin.src.guard import MASTERS
 
 try:
-    from plugin.src import cards  # noqa: F401  导入即注册查名片 matcher
+    from plugin.src import cards
 except Exception:
     logger.exception("加载查名片模块失败，已跳过")
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORT_DIR = ROOT / "log" / "error_reports"
-WINDOW = 60  # 秒：每分钟最多发一条汇总，凑满这一分钟的报错
+WINDOW = 60  # 秒：每分钟最多发一条汇总
 MAX_LINES = 20  # 消息正文最多列几条，其余只进 zip
 SUMMARY_LIMIT = 80  # 每条报错摘要的最大字符数
 
