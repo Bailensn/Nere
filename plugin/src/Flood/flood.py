@@ -1,9 +1,8 @@
-"""刷屏检测：同一用户连续发送相同 / 嵌套重复的消息达到阈值时，先按违禁词阶梯处罚，再并发撤回从开始刷屏到当前的所有消息。
+"""刷屏检测：同一用户连续发送相同 / 嵌套重复的消息达到阈值时，先按阶梯处罚，再并发撤回从开始刷屏到当前的所有消息。
 
 图片按张数算；纯表情消息（没有文字）和文字消息按条数算，文字先取最小重复单元再比较，
 所以“67❤️”和“67❤️67❤️67❤️...”算同一种。相邻两次发言间隔超过 window 秒就重新计数。
-阈值在 Flood.json；阶梯与违禁词一致：30 分钟 -> 5 小时 -> 1 天 -> 踢出 -> 踢黑。
-违规次数持久化在 data/flood_counter.db。
+阈值在 Flood.json；阶梯：1 天 -> 3 天 -> 踢黑。违规次数持久化在 data/flood_counter.db。
 """
 
 import asyncio
@@ -25,8 +24,8 @@ DATA.mkdir(exist_ok=True)
 LOG.mkdir(exist_ok=True)
 DB = DATA / "flood_counter.db"
 
-# 与违禁词阶梯一致：第 1 次禁言 30 分钟，第 2 次 5 小时，第 3 次 1 天，第 4 次踢出，第 5 次踢黑
-STEPS = [30 * 60, 5 * 3600, 24 * 3600, "kick", "ban"]
+# 第 1 次禁言 1 天，第 2 次 3 天，第 3 次踢黑（踢出并拒绝再次加群）
+STEPS = [24 * 3600, 3 * 24 * 3600, "ban"]
 RECALL_WORKERS = 5  # 撤回时最多同时发几个请求
 
 try:
@@ -118,10 +117,7 @@ async def punish(bot: Bot, group_id: int, user_id: int, reason: str):
         return
     n = bump(group_id, user_id)
     step = STEPS[min(n, len(STEPS)) - 1]
-    if step == "kick":
-        if await ops.kick(bot, group_id, user_id):
-            log("kick", f"{group_id} {user_id} 第{n}次 踢出（{reason}）")
-    elif step == "ban":
+    if step == "ban":
         if await ops.ban(bot, group_id, user_id):
             reset(group_id, user_id)
             log("ban", f"{group_id} {user_id} 第{n}次 踢黑（{reason}），计数器已清空")
