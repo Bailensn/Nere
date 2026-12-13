@@ -1,9 +1,9 @@
 """主人发送「查名片」并回复消息时，把发送者的名片发出去。
 
-普通消息直接发一张联系人卡片；合并转发里的联系人卡片会显示成机器人自己，
-所以转发节点改用 QQ 昵称 + QQ 号的文本名片。同一个人只发一次名片，
-嵌套转发同样递归重建：先单独发到机器人自己的私聊，再用它的消息 id 引用到外层节点。
-同一层里转发节点排在卡片前面，像文件管理器里的文件夹和文件。
+普通消息直接发一张联系人卡片；合并转发里的联系人卡片会显示成转发者，
+所以转发节点改用文本名片，QQ 不可靠时按昵称从本群成员里补，补不到就写未知。
+同一个人只发一次名片，嵌套转发同样递归重建：先单独发到机器人自己的私聊，
+再用它的消息 id 引用到外层节点。同一层里转发节点排在卡片前面，像文件管理器里的文件夹和文件。
 """
 
 from nonebot import on_message
@@ -38,11 +38,11 @@ def _node(qq: int, name: str, content: list[dict]) -> dict:
 
 
 def _text(qq: int, name: str) -> str:
-    return f"昵称：{name or '未知'}\nQQ：{qq}"
+    return f"昵称：{name or '未知'}\nQQ：{qq or '未知'}"
 
 
-def _card(qq: int, name: str) -> dict:
-    return _node(qq, name, [{"type": "text", "data": {"text": _text(qq, name)}}])
+def _card(qq: int, name: str, sender: int) -> dict:
+    return _node(qq or sender, name, [{"type": "text", "data": {"text": _text(qq, name)}}])
 
 
 def _folder(qq: int, name: str, forward_id: str) -> dict:
@@ -93,6 +93,34 @@ def _content(node):
     return node.get("content") or node.get("message")
 
 
+async def _name_map(bot: Bot, group_id: int) -> dict[str, int]:
+    """{昵称 / 群名片: qq}；同名多人的不收录。"""
+    try:
+        members = await bot.get_group_member_list(group_id=group_id)
+    except Exception as exc:
+        logger.debug(f"查名片: 获取群成员失败: {exc}")
+        return {}
+    found: dict[str, int] = {}
+    ambiguous: set[str] = set()
+    for member in members or []:
+        if not isinstance(member, dict):
+            continue
+        qq = _int(member.get("user_id"))
+        if qq <= 0:
+            continue
+        for key in (member.get("nickname"), member.get("card")):
+            key = str(key or "").strip()
+            if not key:
+                continue
+            if key in found and found[key] != qq:
+                ambiguous.add(key)
+            else:
+                found[key] = qq
+    for key in ambiguous:
+        found.pop(key, None)
+    return found
+
+
 async def _send(bot: Bot, group_id: int, nodes: list[dict]) -> tuple[bool, str]:
     if not nodes:
         return False, ""
@@ -129,7 +157,9 @@ async def _build(
     data: dict,
     depth: int,
     path: frozenset[str],
-    seen: set[int],
+    seen: set,
+    names: dict[str, int],
+    sender: int,
 ) -> list[dict]:
     """重建一条合并转发的节点列表；嵌套转发先处理并排在卡片前面，同一个人只收一次。"""
     forward_id = str(data.get("id") or "")
@@ -139,6 +169,8 @@ async def _build(
     cards: list[dict] = []
     for node in await _fetch(bot, data):
         qq, name = _sender(node)
+        if qq <= 0 or qq == sender:
+            qq = names.get(name, 0)
         raw = _content(node)
         if isinstance(raw, dict):
             raw = [raw]
@@ -149,23 +181,34 @@ async def _build(
                 inner_id = str(seg["data"].get("id") or "")
                 if inner_id in path:
                     continue
-                inner = await _build(bot, group_id, seg["data"], depth + 1, path, seen)
+                inner = await _build(
+                    bot, group_id, seg["data"], depth + 1, path, seen, names, sender
+                )
                 sent, ref = await _send_private(bot, inner)
                 if sent and ref:
-                    folders.append(_folder(qq or _int(bot.self_id), name, ref))
+                    folders.append(_folder(qq or sender, name, ref))
                     built = True
-        if not built and qq > 0 and qq not in seen:
-            seen.add(qq)
-            cards.append(_card(qq, name))
+        key = qq or f"name:{name}"
+        if not built and (qq > 0 or name) and key not in seen:
+            seen.add(key)
+            cards.append(_card(qq, name, sender))
     return folders + cards
 
 
 async def _rebuild(
-    bot: Bot, group_id: int, data: dict, depth: int, path: frozenset[str]
+    bot: Bot,
+    group_id: int,
+    data: dict,
+    depth: int,
+    path: frozenset[str],
+    names: dict[str, int],
+    sender: int,
 ) -> tuple[bool, str]:
     """重建并发送一条合并转发，返回（是否发出, 新转发的引用 id）。"""
     return await _send(
-        bot, group_id, await _build(bot, group_id, data, depth, path, set())
+        bot,
+        group_id,
+        await _build(bot, group_id, data, depth, path, set(), names, sender),
     )
 
 
@@ -184,8 +227,12 @@ async def _(bot: Bot, event: GroupMessageEvent):
         if qq <= 0:
             await matcher.finish("查不到发送者")
         await matcher.finish(MessageSegment.contact_user(qq))
+    sender = _int(reply.sender.user_id)
+    names = await _name_map(bot, event.group_id)
     for seg in forwards:
-        sent, _ = await _rebuild(bot, event.group_id, seg.data, 0, frozenset())
+        sent, _ = await _rebuild(
+            bot, event.group_id, seg.data, 0, frozenset(), names, sender
+        )
         if sent:
             return
     await matcher.finish("没有查到可发送的名片")
