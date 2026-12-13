@@ -6,6 +6,8 @@
 再用它的消息 id 引用到外层节点。同一层里转发节点排在卡片前面，像文件管理器里的文件夹和文件。
 """
 
+import json
+
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageSegment
 from nonebot.log import logger
@@ -14,6 +16,7 @@ from plugin.src.forward import normalize
 from plugin.src.guard import is_master
 
 COMMAND = "查名片"
+DEBUG = "查名片调试"
 MAX_DEPTH = 8  # 嵌套转发最多展开几层，再深就改发该节点发送者的名片
 ANON_QQ = 1094950020  # QQ 匿名合并转发的占位号
 
@@ -220,11 +223,38 @@ async def _rebuild(
     )
 
 
+async def _debug(bot: Bot, event: GroupMessageEvent) -> None:
+    """把回复的合并转发前两个节点原始数据私聊给主人，用于确认协议端字段。"""
+    reply = event.reply
+    if reply is None:
+        await matcher.finish("请回复要查的消息")
+    seg = next((item for item in reply.message if item.type == "forward"), None)
+    if seg is None:
+        await matcher.finish("请回复合并转发")
+    nodes = await _fetch(bot, seg.data)
+    try:
+        sample = json.dumps(nodes[:2], ensure_ascii=False, indent=2)
+    except Exception:
+        sample = repr(nodes[:2])
+    text = f"节点 {len(nodes)} 条，前 {min(2, len(nodes))} 条原始数据：\n{sample}"
+    if len(text) > 3500:
+        text = text[:3499] + "…"
+    try:
+        await bot.send_private_msg(user_id=event.user_id, message=text)
+    except Exception as exc:
+        logger.warning(f"查名片调试发送失败: {exc}")
+        await matcher.finish("私聊发送失败，看日志")
+
+
 @matcher.handle()
 async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent) or not is_master(event.user_id):
         return
-    if event.get_plaintext().strip() != COMMAND:
+    text = event.get_plaintext().strip()
+    if text == DEBUG:
+        await _debug(bot, event)
+        return
+    if text != COMMAND:
         return
     reply = event.reply
     if reply is None:
