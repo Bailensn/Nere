@@ -4,19 +4,44 @@
 撤回 / 删文件不受限；禁言 / 踢出 / 踢黑 按（群, QQ）计 15 秒冷却，同一群里同一个 QQ
 冷却内多的直接忽略，不同 QQ、不同群互不影响。
 
+踢出 / 踢黑成功后，后台从最新消息往前遍历群历史，撤回这个人发过的全部消息。
+
 调接口失败（比如 bot 不是管理员、目标已不在群）只返回 False，不抛异常，事件继续处理。
 """
 
+import asyncio
 import time
+from datetime import datetime
+from pathlib import Path
 
 from nonebot.adapters.onebot.v11 import Bot
+from nonebot.log import logger
+
+LOG = Path(__file__).resolve().parents[2] / "log"
+LOG.mkdir(exist_ok=True)
+
+
+def log(kind: str, text: str):
+    with (LOG / f"{kind}.log").open("a", encoding="utf-8") as f:
+        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}\n")
+
+
+def to_int(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 class Ops:
     COOLDOWN = 15  # 秒：每个（群, QQ）的禁言 / 踢出 / 踢黑冷却，功能里不用再配
+    HISTORY_PAGE = 50  # 每次取多少条群历史
+    HISTORY_MAX_PAGES = 200  # 最多往前翻多少页，防止历史数据异常时无限遍历
+    RECALL_GAP = 0.1  # 秒：两次撤回之间的间隔
 
     def __init__(self):
         self._last: dict[tuple[int, int], float] = {}
+        self._tasks: set[asyncio.Task] = set()
 
     def available(self, group_id: int, qq: int) -> bool:
         """这个（群, QQ）的冷却是否结束；没到就整条忽略（不计数、不调接口）。"""
@@ -58,6 +83,7 @@ class Ops:
             await bot.set_group_kick(group_id=group_id, user_id=user_id, reject_add_request=False)
         except Exception:
             return False
+        self._purge(bot, group_id, user_id)
         return True
 
     async def ban(self, bot: Bot, group_id: int, user_id: int) -> bool:
@@ -67,7 +93,60 @@ class Ops:
             await bot.set_group_kick(group_id=group_id, user_id=user_id, reject_add_request=True)
         except Exception:
             return False
+        self._purge(bot, group_id, user_id)
         return True
+
+    def _purge(self, bot: Bot, group_id: int, user_id: int):
+        """踢出后在后台撤回这个人的历史消息，不阻塞事件处理。"""
+        task = asyncio.create_task(self._recall_sent(bot, group_id, user_id))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _recall_sent(self, bot: Bot, group_id: int, user_id: int):
+        """从最新消息往前遍历群历史，撤回该人发过的消息。"""
+        recalled = pages = 0
+        capped = False
+        try:
+            seq, seen = 0, set()  # seq 为 0 表示从最新开始
+            while pages < self.HISTORY_MAX_PAGES:
+                pages += 1
+                resp = await bot.call_api(
+                    "get_group_msg_history",
+                    group_id=group_id,
+                    message_seq=seq,
+                    count=self.HISTORY_PAGE,
+                )
+                batch = resp.get("messages") if isinstance(resp, dict) else resp
+                batch = [msg for msg in batch or [] if isinstance(msg, dict)]
+                if not batch:
+                    break
+                for msg in batch:
+                    message_id = to_int(msg.get("message_id"))
+                    sender = msg.get("sender")
+                    sender = sender if isinstance(sender, dict) else {}
+                    if (
+                        not message_id
+                        or message_id in seen
+                        or to_int(sender.get("user_id") or msg.get("user_id")) != user_id
+                    ):
+                        continue
+                    seen.add(message_id)
+                    if await self.recall(bot, message_id):
+                        recalled += 1
+                        await asyncio.sleep(self.RECALL_GAP)
+                seqs = [to_int(msg.get("message_seq")) for msg in batch]
+                seqs = [s for s in seqs if s]
+                nxt = min(seqs) - 1 if seqs else 0  # 下一页取比这一页最旧一条更早的
+                if nxt < 1 or (seq and nxt >= seq):  # 翻不到更早的消息就停
+                    break
+                seq = nxt
+            else:
+                capped = True
+        except Exception as e:
+            logger.exception(f"遍历撤回 {group_id} {user_id} 的消息失败")
+            log("recall", f"{group_id} {user_id} 遍历撤回失败：{e}")
+        extra = "，已达翻页上限" if capped else ""
+        log("recall", f"{group_id} {user_id} 踢出后遍历撤回 {recalled} 条（翻 {pages} 页{extra}）")
 
 
 ops = Ops()
