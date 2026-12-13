@@ -1,7 +1,7 @@
 """主人发送「查看计数器」时，把本群每人的违禁词 / 群文件 / 链接计数以聊天记录转发发送。
 
 节点带昵称与 QQ 号，按总次数从大到小；100 人一条合并转发，超过 100 人时把各条转发再套进一条转发。
-「清空计数器QQ号」清掉该人在本群三类计数器的记录。
+「清空计数器QQ号」清掉该人在本群三类计数器的记录，不加 QQ 号则清空本群全部。
 """
 
 import re
@@ -52,8 +52,8 @@ def counts(group_id: int) -> dict[int, dict[str, int]]:
     return found
 
 
-def clear(group_id: int, qq: int) -> int:
-    """删除该人在本群三类计数器里的记录，返回删除的行数。"""
+def clear(group_id: int, qq: int | None = None) -> int:
+    """删除本群三类计数器里该人的记录（qq 为 None 时删全部），返回删除的行数。"""
     table = f"group_{group_id}"
     removed = 0
     for _, path in DBS:
@@ -62,7 +62,10 @@ def clear(group_id: int, qq: int) -> int:
         with closing(sqlite3.connect(path)) as db:
             if not _has_table(db, table):
                 continue
-            removed += db.execute(f"DELETE FROM {table} WHERE qq = ?", (qq,)).rowcount
+            if qq is None:
+                removed += db.execute(f"DELETE FROM {table}").rowcount
+            else:
+                removed += db.execute(f"DELETE FROM {table} WHERE qq = ?", (qq,)).rowcount
             db.commit()
     return removed
 
@@ -154,8 +157,12 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent) or not is_master(event.user_id):
         return
     text = event.get_plaintext().strip()
-    if (m := re.fullmatch(rf"{CLEAR}\s*(\d+)", text)) is not None:
-        qq = int(m[1])
+    if (m := re.fullmatch(rf"{CLEAR}\s*(\d*)", text)) is not None:
+        qq = int(m[1]) if m[1] else None
+        if qq is None:
+            if clear(event.group_id):
+                await matcher.finish("已清空本群所有计数器")
+            await matcher.finish("本群暂无计数器记录")
         if clear(event.group_id, qq):
             await matcher.finish(f"已清空 QQ {qq} 的计数器")
         await matcher.finish(f"QQ {qq} 在本群没有计数器记录")
