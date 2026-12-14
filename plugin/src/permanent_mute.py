@@ -2,7 +2,8 @@
 禁言该人 30 天并后台撤回其在目标群的全部消息。
 
 设置记录存在 data/permanent_mute.db；每 20 天自动再禁言 30 天，失败、重启或 Bot
-离线后会在后续检查 / 重连时补上。仅限主人使用。
+离线后会在后续检查 / 重连时补上；被外部手动解禁时立即重新禁言 30 天，离线、漏通知
+或重禁失败则由后台对账补禁。永久禁言设置仅限主人使用。
 """
 
 import asyncio
@@ -14,9 +15,10 @@ from datetime import datetime
 from pathlib import Path
 
 import nonebot
-from nonebot import get_driver, on_message
+from nonebot import get_driver, on_message, on_notice
 from nonebot.adapters.onebot.v11 import (
     Bot,
+    GroupBanNoticeEvent,
     GroupMessageEvent,
     MessageEvent,
     PrivateMessageEvent,
@@ -24,6 +26,7 @@ from nonebot.adapters.onebot.v11 import (
 from nonebot.log import logger
 
 from plugin.src.guard import is_master
+from plugin.src.mute_state import fetch_members, parse_members
 from plugin.src.ops import ops
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +42,7 @@ COMMAND = "永久禁言"
 PRIVATE_COMMAND = re.compile(r"在群\s*(\d+)\s*禁言\s*(\d+)")
 
 matcher = on_message()
+notice_matcher = on_notice()
 _wake = asyncio.Event()
 _task: asyncio.Task | None = None
 
@@ -77,6 +81,42 @@ def due(now: int) -> list[tuple[int, int]]:
     return [(int(group_id), int(qq)) for group_id, qq in rows]
 
 
+def permanent(group_id: int) -> set[int]:
+    """本群已设置永久禁言的 QQ。"""
+    with _connect() as db:
+        rows = db.execute("SELECT qq FROM mutes WHERE group_id = ?", (group_id,)).fetchall()
+    return {int(qq) for (qq,) in rows}
+
+
+def groups() -> set[int]:
+    """存在永久禁言记录的群。"""
+    with _connect() as db:
+        rows = db.execute("SELECT DISTINCT group_id FROM mutes").fetchall()
+    return {int(group_id) for (group_id,) in rows}
+
+
+def take(group_id: int, qq: int) -> int | None:
+    """移除并返回该人的 last_at；没有记录返回 None。"""
+    with _connect() as db:
+        row = db.execute(
+            "SELECT last_at FROM mutes WHERE group_id = ? AND qq = ?", (group_id, qq)
+        ).fetchone()
+        if row is None:
+            return None
+        db.execute("DELETE FROM mutes WHERE group_id = ? AND qq = ?", (group_id, qq))
+        return int(row[0])
+
+
+def take_group(group_id: int) -> dict[int, int]:
+    """移除并返回本群全部永久禁言记录 {qq: last_at}。"""
+    with _connect() as db:
+        rows = db.execute(
+            "SELECT qq, last_at FROM mutes WHERE group_id = ?", (group_id,)
+        ).fetchall()
+        db.execute("DELETE FROM mutes WHERE group_id = ?", (group_id,))
+    return {int(qq): int(last_at) for qq, last_at in rows}
+
+
 async def set_permanent(bot: Bot, group_id: int, qq: int) -> bool:
     """禁言 30 天、记录续期时间并后台撤回该人消息；禁言失败返回 False。"""
     if not await ops.mute(bot, group_id, qq, MUTE, force=True):
@@ -96,21 +136,69 @@ async def renew_due() -> int:
     for group_id, qq in due(int(time.time())):
         for bot in bots:
             if await ops.mute(bot, group_id, qq, MUTE, force=True):
-                mark(group_id, qq, int(time.time()))
-                renewed += 1
-                log("mute", f"{group_id} {qq} 永久禁言续期，禁言 {MUTE} 秒")
+                if qq not in permanent(group_id):
+                    if await ops.unmute(bot, group_id, qq):
+                        log("mute", f"{group_id} {qq} 续期期间记录已解除，已恢复解禁")
+                    else:
+                        log("mute", f"{group_id} {qq} 续期期间记录已解除，补解禁失败")
+                else:
+                    mark(group_id, qq, int(time.time()))
+                    renewed += 1
+                    log("mute", f"{group_id} {qq} 永久禁言续期，禁言 {MUTE} 秒")
                 break
         else:
             log("mute", f"{group_id} {qq} 永久禁言续期失败")
     return renewed
 
 
+async def reconcile() -> int:
+    """对账：在群内却没被禁言的永久禁言者补禁 30 天，覆盖离线漏通知 / 重禁失败。"""
+    bots = list(nonebot.get_bots().values())
+    if not bots:
+        return 0
+    fixed = 0
+    for group_id in sorted(groups()):
+        kept = permanent(group_id)
+        if not kept:
+            continue
+        members = None
+        for bot in bots:
+            current = await fetch_members(bot, group_id)
+            if current:
+                members = current
+                break
+            if current is not None:
+                members = current  # 空列表先记下，继续试其它 Bot
+        if not members:
+            continue
+        names, active = parse_members(members, int(time.time()))
+        for qq in sorted(kept - set(active)):
+            if qq not in names:
+                continue
+            for bot in bots:
+                if await ops.mute(bot, group_id, qq, MUTE, force=True):
+                    if qq not in permanent(group_id):
+                        if await ops.unmute(bot, group_id, qq):
+                            log("mute", f"{group_id} {qq} 对账重禁期间记录已解除，已恢复解禁")
+                        else:
+                            log("mute", f"{group_id} {qq} 对账重禁期间记录已解除，补解禁失败")
+                    else:
+                        mark(group_id, qq, int(time.time()))
+                        fixed += 1
+                        log("mute", f"{group_id} {qq} 对账重新禁言 {MUTE} 秒")
+                    break
+            else:
+                log("mute", f"{group_id} {qq} 对账重新禁言失败")
+    return fixed
+
+
 async def _loop():
     while True:
-        try:
-            await renew_due()
-        except Exception:
-            logger.exception("永久禁言续期异常")
+        for job in (renew_due, reconcile):
+            try:
+                await job()
+            except Exception:
+                logger.exception(f"永久禁言 {job.__name__} 异常")
         try:
             await asyncio.wait_for(_wake.wait(), TICK)
         except asyncio.TimeoutError:
@@ -177,3 +265,34 @@ async def _(bot: Bot, event: MessageEvent):
     await matcher.finish(
         f"永久禁言失败：群 {group_id} QQ {target}，请确认机器人在群内且有管理员权限、目标在群中"
     )
+
+
+@notice_matcher.handle()
+async def _(bot: Bot, event: GroupBanNoticeEvent):
+    if not isinstance(event, GroupBanNoticeEvent) or event.sub_type != "lift_ban":
+        return
+    if event.operator_id == event.self_id or event.user_id not in permanent(event.group_id):
+        return
+    if await ops.mute(bot, event.group_id, event.user_id, MUTE, force=True):
+        if event.user_id not in permanent(event.group_id):
+            if await ops.unmute(bot, event.group_id, event.user_id):
+                log(
+                    "mute",
+                    f"{event.group_id} {event.user_id} 手动解禁重禁期间记录已解除，已恢复解禁",
+                )
+            else:
+                log(
+                    "mute",
+                    f"{event.group_id} {event.user_id} 手动解禁重禁期间记录已解除，补解禁失败",
+                )
+            return
+        mark(event.group_id, event.user_id, int(time.time()))
+        log(
+            "mute",
+            f"{event.group_id} {event.user_id} 被 {event.operator_id} 手动解禁，重新禁言 {MUTE} 秒",
+        )
+    else:
+        log(
+            "mute",
+            f"{event.group_id} {event.user_id} 被 {event.operator_id} 手动解禁，重新禁言失败",
+        )

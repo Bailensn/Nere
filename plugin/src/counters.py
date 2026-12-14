@@ -12,6 +12,7 @@ from pathlib import Path
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
+from plugin.src.forward import send_forward
 from plugin.src.guard import is_master
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,7 +24,6 @@ DBS = (
     ("链接", DATA / "linkqr_counter.db"),
     ("刷屏", DATA / "flood_counter.db"),
 )
-PAGE = 100
 COMMAND = "查看计数器"
 CLEAR = "清空计数器"
 
@@ -122,37 +122,6 @@ async def display_names(bot: Bot, group_id: int, qqs) -> dict[int, str]:
     return found
 
 
-def wrapper(bot: Bot, page: int, message_id) -> dict:
-    """外层转发里的一个节点：内容是指向该页合并转发的 forward。"""
-    return {
-        "type": "node",
-        "data": {
-            "user_id": str(bot.self_id),
-            "nickname": f"第 {page} 页",
-            "content": [{"type": "forward", "data": {"id": str(message_id)}}],
-        },
-    }
-
-
-async def send(bot: Bot, group_id: int, nodes: list[dict]) -> None:
-    pages = [nodes[i : i + PAGE] for i in range(0, len(nodes), PAGE)]
-    if len(pages) == 1:
-        await bot.send_group_forward_msg(group_id=group_id, messages=pages[0])
-        return
-    ids = []
-    for page in pages:
-        resp = await bot.send_group_forward_msg(group_id=group_id, messages=page)
-        mid = resp.get("message_id") if isinstance(resp, dict) else None
-        if mid is None:  # 拿不到 id 就套不了外层，剩下的分页按普通转发补发
-            for rest in pages[len(ids) + 1 :]:
-                await bot.send_group_forward_msg(group_id=group_id, messages=rest)
-            return
-        ids.append(mid)
-    await bot.send_group_forward_msg(
-        group_id=group_id, messages=[wrapper(bot, i, m) for i, m in enumerate(ids, 1)]
-    )
-
-
 @matcher.handle()
 async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent) or not is_master(event.user_id):
@@ -174,7 +143,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
         await matcher.finish("本群暂无计数器记录")
     ranked = sorted(people.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))
     name_of = await display_names(bot, event.group_id, people)
-    await send(
+    await send_forward(
         bot,
         event.group_id,
         [node(qq, values, name_of.get(qq, "")) for qq, values in ranked],

@@ -1,0 +1,132 @@
+"""群禁言管理：查看禁言列表、解禁指定 QQ、全部解禁。
+
+正常禁言读强制刷新后的群成员列表 shut_up_timestamp，永久禁言读 permanent_mute 的记录；
+列表以合并转发发到本群，解禁时间精确到分钟，永久禁言显示「永久禁言」。
+仅主人和本群群主 / 管理员可用。
+"""
+
+import re
+import time
+from datetime import datetime
+
+from nonebot import on_message
+from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
+
+from plugin.src.forward import send_forward
+from plugin.src.guard import is_admin_or_owner, is_master
+from plugin.src.mute_state import fetch_members, parse_members
+from plugin.src.ops import log, ops
+from plugin.src.permanent_mute import mark, permanent, take, take_group
+
+COMMAND = "查看禁言列表"
+UNMUTE = re.compile(r"解禁\s*(\d+)")
+UNMUTE_ALL = "全部解禁"
+DATE = "%Y-%m-%d %H:%M"
+
+matcher = on_message()
+
+
+def _node(qq: int, name: str, until: str) -> dict:
+    return {
+        "type": "node",
+        "data": {
+            "user_id": str(qq),
+            "nickname": name or str(qq),
+            "content": [{"type": "text", "data": {"text": f"QQ:{qq}\n解禁时间:{until}"}}],
+        },
+    }
+
+
+async def list_mutes(bot: Bot, group_id: int) -> str | None:
+    """把禁言列表以合并转发发到群里；无禁言或取成员失败时返回提示文本。"""
+    members = await fetch_members(bot, group_id)
+    if members is None:
+        return "获取群成员列表失败"
+    now = int(time.time())
+    names, active = parse_members(members, now)
+    kept = permanent(group_id)
+    entries = [
+        (qq, names.get(qq, ""), datetime.fromtimestamp(until).strftime(DATE))
+        for qq, until in sorted(active.items(), key=lambda kv: (kv[1], kv[0]))
+        if qq not in kept
+    ]
+    entries += [(qq, names.get(qq, ""), "永久禁言") for qq in sorted(kept)]
+    if not entries:
+        return "本群当前没有禁言"
+    await send_forward(bot, group_id, [_node(*entry) for entry in entries])
+    return None
+
+
+async def unmute_one(bot: Bot, group_id: int, qq: int) -> str:
+    if qq <= 0:
+        return "QQ 无效"
+    members = await fetch_members(bot, group_id)
+    if members is None:
+        return "获取群成员列表失败"
+    names, active = parse_members(members, int(time.time()))
+    saved = take(group_id, qq)
+    if qq not in active and saved is None:
+        return f"QQ {qq} 当前未被禁言"
+    if qq not in names:
+        await ops.unmute(bot, group_id, qq)  # 成员列表可能不全：尽力解禁，失败也不报错
+        log("mute", f"{group_id} {qq} 解除永久禁言（当前未禁言）")
+        return f"已解除 QQ {qq} 的永久禁言（当前未被禁言）"
+    if not await ops.unmute(bot, group_id, qq):
+        if saved is not None:
+            mark(group_id, qq, saved)
+        log("mute", f"{group_id} {qq} 解禁失败")
+        return f"解禁失败：QQ {qq}，请确认机器人在群内且有管理员权限"
+    suffix = "，并取消永久禁言" if saved is not None else ""
+    log("mute", f"{group_id} {qq} 解禁{suffix}")
+    return f"已解禁 QQ {qq}{suffix}"
+
+
+async def unmute_all(bot: Bot, group_id: int) -> str:
+    members = await fetch_members(bot, group_id)
+    if members is None:
+        return "获取群成员列表失败"
+    names, active = parse_members(members, int(time.time()))
+    saved = take_group(group_id)
+    targets = sorted(set(active) | set(saved))
+    if not targets:
+        return "本群当前没有禁言"
+    failed: list[int] = []
+    for qq in targets:
+        if qq in names:
+            if await ops.unmute(bot, group_id, qq):
+                suffix = "，取消永久禁言" if qq in saved else ""
+                log("mute", f"{group_id} {qq} 解禁{suffix}")
+            else:
+                if qq in saved:
+                    mark(group_id, qq, saved[qq])
+                log("mute", f"{group_id} {qq} 解禁失败")
+                failed.append(qq)
+        else:
+            await ops.unmute(bot, group_id, qq)  # 成员列表可能不全：尽力解禁
+            log("mute", f"{group_id} {qq} 解除永久禁言（当前未禁言）")
+    if failed:
+        return (
+            f"已解禁 {len(targets) - len(failed)} 人，失败 {len(failed)} 人："
+            f"{'、'.join(map(str, failed))}"
+        )
+    return f"已全部解禁（{len(targets)} 人）"
+
+
+@matcher.handle()
+async def _(bot: Bot, event: GroupMessageEvent):
+    if not isinstance(event, GroupMessageEvent):
+        return
+    if not (is_master(event.user_id) or await is_admin_or_owner(bot, event)):
+        return
+    text = event.get_plaintext().strip()
+    if text == COMMAND:
+        result = await list_mutes(bot, event.group_id)
+        if result is not None:
+            await matcher.finish(result)
+        return
+    if text == UNMUTE_ALL:
+        await matcher.finish(await unmute_all(bot, event.group_id))
+    matched = UNMUTE.fullmatch(text)
+    if matched is None:
+        return
+    await matcher.finish(await unmute_one(bot, event.group_id, int(matched[1])))

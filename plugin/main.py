@@ -19,6 +19,7 @@ from plugin.src.LinkQRs import lqs
 from plugin.src import counters
 from plugin.src import export
 from plugin.src import permanent_mute
+from plugin.src import mute_admin
 from plugin.src.guard import MASTERS
 
 try:
