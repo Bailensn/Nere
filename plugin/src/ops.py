@@ -2,9 +2,9 @@
 
 所有功能都走这个类，冷却也只在这里配一次：
 撤回 / 删文件不受限；禁言 / 踢出 / 踢黑 按（群, QQ）计 15 秒冷却，同一群里同一个 QQ
-冷却内多的直接忽略，不同 QQ、不同群互不影响。
+冷却内多的直接忽略，不同 QQ、不同群互不影响；永久禁言设置 / 自动续期用 force 跳过冷却。
 
-踢出 / 踢黑成功后，后台只遍历当前群的历史，撤回这个人发过的全部消息。
+踢出 / 踢黑 / 永久禁言后，后台只遍历目标群的历史，撤回这个人发过的全部消息。
 
 调接口失败（比如 bot 不是管理员、目标已不在群）只返回 False，不抛异常，事件继续处理。
 """
@@ -47,8 +47,8 @@ class Ops:
         """这个（群, QQ）的冷却是否结束；没到就整条忽略（不计数、不调接口）。"""
         return time.monotonic() - self._last.get((group_id, qq), 0.0) >= self.COOLDOWN
 
-    def _take(self, group_id: int, qq: int) -> bool:
-        if not self.available(group_id, qq):
+    def _take(self, group_id: int, qq: int, force: bool = False) -> bool:
+        if not force and not self.available(group_id, qq):
             return False
         self._last[(group_id, qq)] = time.monotonic()
         return True
@@ -67,8 +67,11 @@ class Ops:
             return False
         return True
 
-    async def mute(self, bot: Bot, group_id: int, user_id: int, duration: int) -> bool:
-        if not self._take(group_id, user_id):
+    async def mute(
+        self, bot: Bot, group_id: int, user_id: int, duration: int, *, force: bool = False
+    ) -> bool:
+        """force=True 用于永久禁言设置 / 自动续期，不受冷却限制。"""
+        if not self._take(group_id, user_id, force):
             return False
         try:
             await bot.set_group_ban(group_id=group_id, user_id=user_id, duration=duration)
@@ -83,7 +86,7 @@ class Ops:
             await bot.set_group_kick(group_id=group_id, user_id=user_id, reject_add_request=False)
         except Exception:
             return False
-        self._purge(bot, group_id, user_id)
+        self.purge(bot, group_id, user_id, "踢出")
         return True
 
     async def ban(self, bot: Bot, group_id: int, user_id: int) -> bool:
@@ -93,17 +96,17 @@ class Ops:
             await bot.set_group_kick(group_id=group_id, user_id=user_id, reject_add_request=True)
         except Exception:
             return False
-        self._purge(bot, group_id, user_id)
+        self.purge(bot, group_id, user_id, "踢黑")
         return True
 
-    def _purge(self, bot: Bot, group_id: int, user_id: int):
-        """踢出后在后台撤回这个人的历史消息，不阻塞事件处理。"""
-        task = asyncio.create_task(self._recall_sent(bot, group_id, user_id))
+    def purge(self, bot: Bot, group_id: int, user_id: int, action: str):
+        """踢出 / 踢黑 / 永久禁言后在后台撤回这个人在目标群的历史消息，不阻塞事件处理。"""
+        task = asyncio.create_task(self._recall_sent(bot, group_id, user_id, action))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _recall_sent(self, bot: Bot, group_id: int, user_id: int):
-        """只从当前群的最新消息往前遍历，撤回该人发过的消息。"""
+    async def _recall_sent(self, bot: Bot, group_id: int, user_id: int, action: str):
+        """只从目标群的最新消息往前遍历，撤回该人发过的消息。"""
         recalled = pages = 0
         capped = False
         try:
@@ -146,7 +149,7 @@ class Ops:
             logger.exception(f"遍历撤回 {group_id} {user_id} 的消息失败")
             log("recall", f"{group_id} {user_id} 遍历撤回失败：{e}")
         extra = "，已达翻页上限" if capped else ""
-        log("recall", f"{group_id} {user_id} 踢出后遍历撤回 {recalled} 条（翻 {pages} 页{extra}）")
+        log("recall", f"{group_id} {user_id} {action}后遍历撤回 {recalled} 条（翻 {pages} 页{extra}）")
 
 
 ops = Ops()

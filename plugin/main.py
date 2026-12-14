@@ -18,6 +18,7 @@ from plugin.src.Flood import flood
 from plugin.src.LinkQRs import lqs
 from plugin.src import counters
 from plugin.src import export
+from plugin.src import permanent_mute
 from plugin.src.guard import MASTERS
 
 try:
