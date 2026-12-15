@@ -1,6 +1,7 @@
-"""关键词自动回复：群聊 / 私聊均可触发，命中第一条规则就发送对应回复。"""
+"""关键词自动回复：群聊 / 私聊均可触发，每人每 15 秒只回复一次，命中第一条规则就发送对应回复。"""
 
 import re
+import time
 from pathlib import Path
 
 from nonebot import on_message
@@ -27,6 +28,8 @@ for rule in _json.loads(Path(__file__).with_name("keyword.json").read_text("utf-
     RULES.append((pattern, reply, bool(rule.get("greedy", True))))
 
 matcher = on_message()
+COOLDOWN = 15  # 秒：每个 QQ 的触发冷却
+LAST: dict[int, float] = {}
 
 
 def find_reply(text: str) -> str | None:
@@ -41,5 +44,11 @@ async def _(event: MessageEvent):
     if event.user_id == event.self_id:
         return
     reply = find_reply(event.get_plaintext())
-    if reply:
-        await matcher.send(reply)
+    if not reply:
+        return
+    now = time.monotonic()
+    last = LAST.get(event.user_id)
+    if last is not None and now - last < COOLDOWN:
+        return
+    LAST[event.user_id] = now
+    await matcher.send(reply)
