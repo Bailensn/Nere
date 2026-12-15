@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "keyword": "官服",
+    "reply": "官服请看群文件",
+    "regex": false,
+    "greedy": true
+  }
+]
