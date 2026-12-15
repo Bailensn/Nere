@@ -31,6 +31,24 @@ matcher = on_message()
 COOLDOWN = 15  # 秒：每个（会话, QQ）的触发冷却
 LAST: dict[tuple[str, int], float] = {}
 
+# 官方机器人 QQ 号段，与 LLBot 的 is_robot 判定一致
+BOT_RANGES = (
+    (3328144510, 3328144510),
+    (2854196301, 2854216399),
+    (66600000, 66600000),
+    (3889000000, 3889999999),
+    (4010000000, 4019999999),
+)
+
+
+def is_bot(event: MessageEvent) -> bool:
+    """自身、官方机器人号段，或协议端标记为机器人的发送者。"""
+    if event.user_id == event.self_id:
+        return True
+    if any(getattr(event.sender, flag, False) for flag in ("bot", "is_bot", "is_robot")):
+        return True
+    return any(lo <= event.user_id <= hi for lo, hi in BOT_RANGES)
+
 
 def find_reply(text: str) -> str | None:
     for pattern, reply, greedy in RULES:
@@ -41,7 +59,7 @@ def find_reply(text: str) -> str | None:
 
 @matcher.handle()
 async def _(event: MessageEvent):
-    if event.user_id == event.self_id:
+    if is_bot(event):
         return
     reply = find_reply(event.get_plaintext())
     if not reply:
