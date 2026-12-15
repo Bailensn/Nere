@@ -1,4 +1,4 @@
-"""关键词自动回复：群聊 / 私聊均可触发，每人每 15 秒只回复一次，命中第一条规则就发送对应回复。"""
+"""关键词自动回复：群聊 / 私聊均可触发，每个会话每人每 15 秒只回复一次，命中第一条规则就发送对应回复。"""
 
 import re
 import time
@@ -28,8 +28,8 @@ for rule in _json.loads(Path(__file__).with_name("keyword.json").read_text("utf-
     RULES.append((pattern, reply, bool(rule.get("greedy", True))))
 
 matcher = on_message()
-COOLDOWN = 15  # 秒：每个 QQ 的触发冷却
-LAST: dict[int, float] = {}
+COOLDOWN = 15  # 秒：每个（会话, QQ）的触发冷却
+LAST: dict[tuple[str, int], float] = {}
 
 
 def find_reply(text: str) -> str | None:
@@ -47,8 +47,9 @@ async def _(event: MessageEvent):
     if not reply:
         return
     now = time.monotonic()
-    last = LAST.get(event.user_id)
+    key = (event.get_session_id(), event.user_id)
+    last = LAST.get(key)
     if last is not None and now - last < COOLDOWN:
         return
-    LAST[event.user_id] = now
+    LAST[key] = now
     await matcher.send(reply)
