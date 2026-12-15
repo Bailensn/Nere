@@ -12,6 +12,7 @@ from nonebot.log import logger
 from nonebot.matcher import Matcher
 from nonebot.message import run_postprocessor
 
+from plugin.src.AutoSend import autosend
 from plugin.src.BannedWords import bw
 from plugin.src.FileManage import fm
 from plugin.src.Flood import flood
