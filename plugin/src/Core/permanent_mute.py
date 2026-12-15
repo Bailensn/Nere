@@ -25,11 +25,11 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.log import logger
 
-from plugin.src.guard import is_master
-from plugin.src.mute_state import fetch_members, parse_members
-from plugin.src.ops import ops
+from plugin.src.Core.guard import is_master
+from plugin.src.Core.mute_state import fetch_members, parse_members
+from plugin.src.Core.ops import ops
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 DATA, LOG = ROOT / "data", ROOT / "log"
 DATA.mkdir(exist_ok=True)
 LOG.mkdir(exist_ok=True)

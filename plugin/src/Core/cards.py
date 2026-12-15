@@ -14,14 +14,14 @@ from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageSegment
 from nonebot.log import logger
 
-from plugin.src.forward import normalize
-from plugin.src.guard import is_master
+from plugin.src.Core.forward import normalize
+from plugin.src.Core.guard import is_master
 
 COMMAND = "查名片"
 DEBUG = "查名片调试"
 MAX_DEPTH = 8  # 嵌套转发最多展开几层，再深就改发该节点发送者的名片
 ANON_QQ = 1094950020  # QQ 匿名合并转发的占位号
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 DEBUG_DIR = ROOT / "log" / "forward_debug"
 DEBUG_LIMIT = 50 * 1024  # JSON 超过 50KB 就分段打包
 

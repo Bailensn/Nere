@@ -12,10 +12,10 @@ from pathlib import Path
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
-from plugin.src.forward import send_forward
-from plugin.src.guard import is_master
+from plugin.src.Core.forward import send_forward
+from plugin.src.Core.guard import is_master
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 DATA = ROOT / "data"
 
 DBS = (

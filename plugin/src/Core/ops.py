@@ -17,7 +17,7 @@ from pathlib import Path
 from nonebot.adapters.onebot.v11 import Bot
 from nonebot.log import logger
 
-LOG = Path(__file__).resolve().parents[2] / "log"
+LOG = Path(__file__).resolve().parents[3] / "log"
 LOG.mkdir(exist_ok=True)
 
 

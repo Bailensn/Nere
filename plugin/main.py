@@ -17,14 +17,11 @@ from plugin.src.BannedWords import bw
 from plugin.src.FileManage import fm
 from plugin.src.Flood import flood
 from plugin.src.LinkQRs import lqs
-from plugin.src import counters
-from plugin.src import export
-from plugin.src import permanent_mute
-from plugin.src import mute_admin
-from plugin.src.guard import MASTERS
+from plugin.src.Core import counters, export, permanent_mute, mute_admin
+from plugin.src.Core.guard import MASTERS
 
 try:
-    from plugin.src import cards
+    from plugin.src.Core import cards
 except Exception:
     logger.exception("加载查名片模块失败，已跳过")
 

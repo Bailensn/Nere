@@ -12,11 +12,11 @@ from datetime import datetime
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
-from plugin.src.forward import send_forward
-from plugin.src.guard import is_admin_or_owner, is_master
-from plugin.src.mute_state import fetch_members, parse_members
-from plugin.src.ops import log, ops
-from plugin.src.permanent_mute import mark, permanent, take, take_group
+from plugin.src.Core.forward import send_forward
+from plugin.src.Core.guard import is_admin_or_owner, is_master
+from plugin.src.Core.permanent_mute import mark, permanent, take, take_group
+from plugin.src.Core.mute_state import fetch_members, parse_members
+from plugin.src.Core.ops import log, ops
 
 COMMAND = "查看禁言列表"
 UNMUTE = re.compile(r"解禁\s*(\d+)")

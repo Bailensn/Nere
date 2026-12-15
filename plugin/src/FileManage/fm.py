@@ -15,9 +15,9 @@ from nonebot.adapters.onebot.v11 import (
     GroupUploadNoticeEvent,
 )
 
-from plugin.src.forward import iter_forward
-from plugin.src.guard import is_exempt, is_master
-from plugin.src.ops import ops
+from plugin.src.Core.forward import iter_forward
+from plugin.src.Core.guard import is_exempt, is_master
+from plugin.src.Core.ops import ops
 
 ROOT = Path(__file__).resolve().parents[3]
 DATA, LOG = ROOT / "data", ROOT / "log"

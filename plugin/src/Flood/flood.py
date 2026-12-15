@@ -15,8 +15,8 @@ from pathlib import Path
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
-from plugin.src.guard import is_exempt
-from plugin.src.ops import ops
+from plugin.src.Core.guard import is_exempt
+from plugin.src.Core.ops import ops
 
 ROOT = Path(__file__).resolve().parents[3]
 DATA, LOG = ROOT / "data", ROOT / "log"
