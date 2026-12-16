@@ -1,5 +1,5 @@
-"""撤回消息：本群群主 / 管理员发送「撤回N」，撤回等级低于自己且低于机器人的成员共 N 条消息；
-回复某人时只撤回该人的 N 条；主人可用。机器人需要群管理员权限。"""
+"""撤回消息：仅主人发送「撤回N」，撤回等级低于机器人的成员共 N 条消息；
+回复某人时只撤回该人的 N 条。主人自身群等级不影响，机器人需要群管理员权限。"""
 
 import asyncio
 import re
@@ -47,25 +47,21 @@ async def _member_role(bot: Bot, group_id: int, qq: int) -> str | None:
 
 @matcher.handle()
 async def _(bot: Bot, event: GroupMessageEvent):
-    if not isinstance(event, GroupMessageEvent):
+    if not isinstance(event, GroupMessageEvent) or not is_master(event.user_id):
         return
     matched = COMMAND.fullmatch(event.get_plaintext().strip())
     if matched is None:
-        return
-    master = is_master(event.user_id)
-    if not master and _rank(event.sender.role) < 2:
         return
     count = int(matched[1])
     if count <= 0:
         await matcher.finish("撤回数量需大于 0")
         return
-    issuer_rank = 3 if master else _rank(event.sender.role)
     roles = await _roles(bot, event.group_id)
     bot_role = roles.get(event.self_id) or await _member_role(bot, event.group_id, event.self_id)
     if _rank(bot_role) < 2:
         await matcher.finish("撤回失败：请确认机器人在群内且有管理员权限")
         return
-    limit_rank = min(issuer_rank, _rank(bot_role))
+    limit_rank = _rank(bot_role)
 
     reply = event.reply
     target = to_int(reply.sender.user_id) if reply is not None else 0
