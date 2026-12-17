@@ -1,19 +1,24 @@
 """群文件检测：命中 Forbidden.json 的群文件会被删除（撤回），并按次数阶梯禁言/踢黑。
 
+每 10 分钟还会扫描全部群的群文件，删除违规文件（只删除，不处罚）。
 全程不发送任何消息，只写 log/ 下的日志；违规次数持久化在 data/file_counter.db。
 """
 
+import asyncio
 import re
 import sqlite3
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
-from nonebot import on_message, on_notice
+import nonebot
+from nonebot import get_driver, on_message, on_notice
 from nonebot.adapters.onebot.v11 import (
     Bot,
     GroupMessageEvent,
     GroupUploadNoticeEvent,
 )
+from nonebot.log import logger
 
 from plugin.src.Core.forward import iter_forward
 from plugin.src.Core.guard import is_exempt, is_master
@@ -27,6 +32,7 @@ DB = DATA / "file_counter.db"
 
 # 第 1 次禁言 1 小时，第 2 次禁言 1 天，第 3 次踢黑（踢出并拒绝再次加群）
 STEPS = [60 * 60, 24 * 60 * 60, "ban"]
+SCAN_INTERVAL = 10 * 60  # 秒：定期扫描群文件的间隔
 
 SIZE_UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 
@@ -191,3 +197,124 @@ async def _(bot: Bot, event: GroupMessageEvent):
                 info = file_info(seg["data"])
                 if info and await handle_file(bot, event, info, "转发中的文件"):
                     return
+
+
+async def group_files(bot: Bot, group_id: int):
+    """遍历群根目录及子目录，逐条产出文件。"""
+    pending = [None]
+    seen: set[str] = set()
+    while pending:
+        folder_id = pending.pop()
+        api = "get_group_files_by_folder" if folder_id else "get_group_root_files"
+        params = {"group_id": group_id}
+        if folder_id:
+            params["folder_id"] = folder_id
+        try:
+            data = await bot.call_api(api, **params)
+        except Exception:
+            logger.exception(f"获取群 {group_id} 文件列表失败（folder={folder_id}）")
+            continue
+        if not isinstance(data, dict):
+            continue
+        for file in data.get("files") or []:
+            if isinstance(file, dict):
+                yield file
+        for folder in data.get("folders") or []:
+            folder_id = folder.get("folder_id") if isinstance(folder, dict) else None
+            folder_id = str(folder_id) if folder_id else ""
+            if folder_id and folder_id not in seen:
+                seen.add(folder_id)
+                pending.append(folder_id)
+
+
+async def is_scan_exempt(bot: Bot, group_id: int, user_id: int) -> bool:
+    """定期扫描沿用上传事件的豁免：机器人、主人、群主和管理员。"""
+    if user_id == to_int(bot.self_id) or is_master(user_id):
+        return True
+    if not user_id:
+        return False
+    try:
+        info = await bot.get_group_member_info(group_id=group_id, user_id=user_id, no_cache=True)
+    except Exception:
+        return False
+    return info.get("role") in ("owner", "admin")
+
+
+async def scan_group(bot: Bot, group_id: int) -> int:
+    recalled = 0
+    exempt: dict[int, bool] = {}
+    async for file in group_files(bot, group_id):
+        info = file_info(file)
+        if not info:
+            continue
+        name, size, file_id, busid = info
+        if not file_id:
+            continue
+        uploader = to_int(file.get("uploader") or file.get("uploader_id") or file.get("user_id"))
+        if uploader not in exempt:
+            exempt[uploader] = await is_scan_exempt(bot, group_id, uploader)
+        if exempt[uploader]:
+            continue
+        reason = detect(name, size)
+        if not reason:
+            continue
+        deleted = await ops.recall_file(bot, group_id, str(file_id), to_int(busid))
+        if deleted:
+            recalled += 1
+        log(
+            "recall",
+            f"{group_id} {uploader} 定期扫描撤回群文件 “{name}”（{reason}）"
+            + ("，已删除" if deleted else "，删除接口失败"),
+        )
+    return recalled
+
+
+async def scan_groups() -> int:
+    total = 0
+    seen: set[int] = set()
+    for bot in list(nonebot.get_bots().values()):
+        try:
+            groups = await bot.call_api("get_group_list")
+        except Exception:
+            logger.exception("获取群列表失败")
+            continue
+        for group in groups if isinstance(groups, list) else []:
+            group_id = to_int(group.get("group_id")) if isinstance(group, dict) else 0
+            if not group_id or group_id in seen:
+                continue
+            seen.add(group_id)
+            try:
+                total += await scan_group(bot, group_id)
+            except Exception:
+                logger.exception(f"扫描群 {group_id} 文件失败")
+    return total
+
+
+async def _scan_loop():
+    while True:
+        await asyncio.sleep(SCAN_INTERVAL)
+        try:
+            await scan_groups()
+        except Exception:
+            logger.exception("定期扫描群文件失败")
+
+
+_task: asyncio.Task | None = None
+driver = get_driver()
+
+
+@driver.on_startup
+async def _start_scan():
+    global _task
+    if _task is None or _task.done():
+        _task = asyncio.create_task(_scan_loop())
+
+
+@driver.on_shutdown
+async def _stop_scan():
+    global _task
+    task, _task = _task, None
+    if task is not None:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
