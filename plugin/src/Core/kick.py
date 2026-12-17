@@ -29,7 +29,7 @@ async def _(bot: Bot, event: PrivateMessageEvent):
         await matcher.finish("不能踢出机器人自己")
     if is_master(target):
         await matcher.finish("不能踢出主人")
-    if await ops.kick(bot, group_id, target):
+    if await ops.kick(bot, group_id, target, force=True):
         log("kick", f"{group_id} {target} 主人手动踢出")
         await matcher.finish(f"已踢出 QQ {target}（群 {group_id}），正在撤回其消息")
     await matcher.finish(
