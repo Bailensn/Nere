@@ -1,20 +1,67 @@
-"""主人私聊可让机器人踢出 / 踢黑指定群的成员，或全群踢黑指定 QQ。"""
+"""主人私聊可让机器人踢出 / 踢黑指定群的成员，或全群踢黑指定 QQ。
 
+全群踢黑记录保存在 data/global_ban.db；成员重新加群、申请加群，或机器人重连、加入新群时自动拦截 / 补踢。
+"""
+
+import asyncio
 import re
+import sqlite3
+import time
+from contextlib import suppress
+from pathlib import Path
 
 import nonebot
-from nonebot import on_message
-from nonebot.adapters.onebot.v11 import Bot, PrivateMessageEvent
+from nonebot import get_driver, on_message, on_notice
+from nonebot.adapters.onebot.v11 import (
+    Bot,
+    GroupIncreaseNoticeEvent,
+    GroupRequestEvent,
+    PrivateMessageEvent,
+)
 from nonebot.log import logger
 
 from plugin.src.Core.guard import is_master
+from plugin.src.Core.mute_state import fetch_members
 from plugin.src.Core.ops import log, ops, to_int
 from plugin.src.Core.workers import run_bounded
+
+ROOT = Path(__file__).resolve().parents[3]
+DATA = ROOT / "data"
+DATA.mkdir(exist_ok=True)
+DB = DATA / "global_ban.db"
 
 COMMAND = re.compile(r"在群\s*(\d+)\s*(踢出|踢黑)\s*(\d+)")
 ALL_BAN = re.compile(r"全群踢黑\s*(\d+)")
 
 matcher = on_message()
+notice_matcher = on_notice()
+request_matcher = on_notice()
+_wake = asyncio.Event()
+_task: asyncio.Task | None = None
+
+
+def _connect() -> sqlite3.Connection:
+    db = sqlite3.connect(DB)
+    db.execute("CREATE TABLE IF NOT EXISTS bans (qq INTEGER PRIMARY KEY, at INTEGER NOT NULL)")
+    return db
+
+
+def add_ban(qq: int):
+    with _connect() as db:
+        db.execute(
+            "INSERT INTO bans VALUES (?, ?) ON CONFLICT(qq) DO UPDATE SET at = excluded.at",
+            (qq, int(time.time())),
+        )
+
+
+def banned() -> set[int]:
+    with _connect() as db:
+        return {int(qq) for (qq,) in db.execute("SELECT qq FROM bans")}
+
+
+def is_banned(qq: int) -> bool:
+    with _connect() as db:
+        return bool(db.execute("SELECT 1 FROM bans WHERE qq = ?", (qq,)).fetchone())
 
 
 async def group_jobs() -> list[tuple]:
@@ -40,6 +87,39 @@ async def group_jobs() -> list[tuple]:
     return jobs
 
 
+async def ban_group_members(bot: Bot, group_id: int, targets: set[int]) -> int:
+    if not targets:
+        return 0
+    members = await fetch_members(bot, group_id)
+    if not members:
+        return 0
+    ids = {to_int(member.get("user_id")) for member in members}
+    present = sorted(
+        qq
+        for qq in ids & targets
+        if qq > 0 and qq != to_int(bot.self_id) and not is_master(qq)
+    )
+
+    async def ban_one(qq: int) -> int:
+        if await ops.ban(bot, group_id, qq, force=True):
+            log("ban", f"{group_id} {qq} 黑名单自动补踢")
+            return 1
+        log("ban", f"{group_id} {qq} 黑名单自动补踢失败")
+        return 0
+
+    return sum(await run_bounded(present, ban_one))
+
+
+async def reconcile_bans() -> int:
+    targets = banned()
+    if not targets:
+        return 0
+    jobs = await group_jobs()
+    return sum(
+        await run_bounded(jobs, lambda job: ban_group_members(job[0], job[1], targets))
+    )
+
+
 @matcher.handle()
 async def _(bot: Bot, event: PrivateMessageEvent):
     if not isinstance(event, PrivateMessageEvent) or not is_master(event.user_id):
@@ -53,9 +133,10 @@ async def _(bot: Bot, event: PrivateMessageEvent):
             await matcher.finish("不能踢黑机器人自己")
         if is_master(target):
             await matcher.finish("不能踢黑主人")
+        add_ban(target)
         jobs = await group_jobs()
         if not jobs:
-            await matcher.finish("机器人当前不在任何群")
+            await matcher.finish(f"已记录全群踢黑 QQ {target}，机器人当前不在任何群")
 
         async def ban_group(job) -> bool:
             bot, group_id = job
@@ -68,7 +149,7 @@ async def _(bot: Bot, event: PrivateMessageEvent):
         ok = sum(results)
         failed = len(results) - ok
         if failed:
-            await matcher.finish(f"全群踢黑 QQ {target}：成功 {ok} 个群，失败 {failed} 个群")
+            await matcher.finish(f"全群踢黑 QQ {target}：成功 {ok} 个群，失败 {failed} 个群（已记录）")
         await matcher.finish(f"已全群踢黑 QQ {target}（{ok} 个群），正在撤回其消息")
 
     matched = COMMAND.fullmatch(text)
@@ -93,3 +174,73 @@ async def _(bot: Bot, event: PrivateMessageEvent):
     await matcher.finish(
         f"{action}失败：群 {group_id} QQ {target}，请确认机器人在群内且有管理员权限、目标在群中"
     )
+
+
+@notice_matcher.handle()
+async def _(bot: Bot, event: GroupIncreaseNoticeEvent):
+    if not isinstance(event, GroupIncreaseNoticeEvent):
+        return
+    if event.user_id == event.self_id:
+        await ban_group_members(bot, event.group_id, banned())
+        return
+    if not is_banned(event.user_id) or is_master(event.user_id):
+        return
+    if await ops.ban(bot, event.group_id, event.user_id, force=True):
+        log("ban", f"{event.group_id} {event.user_id} 黑名单成员加群，重新踢黑")
+    else:
+        log("ban", f"{event.group_id} {event.user_id} 黑名单成员加群，重新踢黑失败")
+
+
+@request_matcher.handle()
+async def _(bot: Bot, event: GroupRequestEvent):
+    if not isinstance(event, GroupRequestEvent) or event.sub_type != "add":
+        return
+    if not is_banned(event.user_id) or is_master(event.user_id):
+        return
+    try:
+        await bot.call_api(
+            "set_group_add_request",
+            flag=event.flag,
+            sub_type=event.sub_type,
+            approve=False,
+            reason="黑名单",
+        )
+        log("ban", f"{event.group_id} {event.user_id} 黑名单成员申请加群，已拒绝")
+    except Exception:
+        logger.exception(f"拒绝 {event.group_id} {event.user_id} 加群失败")
+
+
+async def _reconcile_loop():
+    while True:
+        await _wake.wait()
+        _wake.clear()
+        try:
+            await reconcile_bans()
+        except Exception:
+            logger.exception("全群踢黑对账失败")
+
+
+driver = get_driver()
+
+
+@driver.on_startup
+async def _start():
+    global _task
+    if _task is None or _task.done():
+        _task = asyncio.create_task(_reconcile_loop())
+        _wake.set()
+
+
+@driver.on_bot_connect
+async def _connected():
+    _wake.set()
+
+
+@driver.on_shutdown
+async def _stop():
+    global _task
+    task, _task = _task, None
+    if task is not None:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
