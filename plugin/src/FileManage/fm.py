@@ -1,6 +1,6 @@
 """群文件检测：命中 Forbidden.json 的群文件会被删除（撤回），并按次数阶梯禁言/踢黑。
 
-每 10 分钟还会扫描全部群的群文件，删除违规文件（只删除，不处罚）；主人发送「群文件巡查」可立即执行同样的扫描。
+每 10 分钟还会扫描全部群的群文件，删除违规文件（只删除，不处罚）；主人在群内发送「群文件巡查」可立即扫描本群。
 除巡查回执外不发送任何消息，只写 log/ 下的日志；违规次数持久化在 data/file_counter.db。
 """
 
@@ -17,7 +17,6 @@ from nonebot.adapters.onebot.v11 import (
     Bot,
     GroupMessageEvent,
     GroupUploadNoticeEvent,
-    MessageEvent,
 )
 from nonebot.log import logger
 
@@ -323,11 +322,13 @@ async def scan_groups() -> int:
 
 
 @patrol_matcher.handle()
-async def _(event: MessageEvent):
+async def _(bot: Bot, event: GroupMessageEvent):
+    if not isinstance(event, GroupMessageEvent) or event.user_id == event.self_id:
+        return
     if not is_master(event.user_id) or event.get_plaintext().strip() != PATROL:
         return
-    n = await scan_groups()
-    await patrol_matcher.finish(f"群文件巡查完成，已删除 {n} 个违规文件")
+    n = await scan_group(bot, event.group_id)
+    await patrol_matcher.finish(f"本群群文件巡查完成，已删除 {n} 个违规文件")
 
 
 async def _scan_loop():
