@@ -1,7 +1,7 @@
 """群文件检测：命中 Forbidden.json 的群文件会被删除（撤回），并按次数阶梯禁言/踢黑。
 
-每 10 分钟还会扫描全部群的群文件，删除违规文件（只删除，不处罚）。
-全程不发送任何消息，只写 log/ 下的日志；违规次数持久化在 data/file_counter.db。
+每 10 分钟还会扫描全部群的群文件，删除违规文件（只删除，不处罚）；主人发送「群文件巡查」可立即执行同样的扫描。
+除巡查回执外不发送任何消息，只写 log/ 下的日志；违规次数持久化在 data/file_counter.db。
 """
 
 import asyncio
@@ -17,6 +17,7 @@ from nonebot.adapters.onebot.v11 import (
     Bot,
     GroupMessageEvent,
     GroupUploadNoticeEvent,
+    MessageEvent,
 )
 from nonebot.log import logger
 
@@ -34,6 +35,7 @@ DB = DATA / "file_counter.db"
 # 第 1 次禁言 1 小时，第 2 次禁言 1 天，第 3 次踢黑（踢出并拒绝再次加群）
 STEPS = [60 * 60, 24 * 60 * 60, "ban"]
 SCAN_INTERVAL = 10 * 60  # 秒：定期扫描群文件的间隔
+PATROL = "群文件巡查"  # 主人手动立即巡查群文件
 
 SIZE_UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 
@@ -60,6 +62,7 @@ MIN_SIZE = parse_size(CONFIG.get("min_size", 0))
 
 notice_matcher = on_notice()
 message_matcher = on_message()
+patrol_matcher = on_message()
 
 
 def to_int(value) -> int:
@@ -317,6 +320,14 @@ async def scan_groups() -> int:
             return 0
 
     return sum(await run_bounded(jobs, one))
+
+
+@patrol_matcher.handle()
+async def _(event: MessageEvent):
+    if not is_master(event.user_id) or event.get_plaintext().strip() != PATROL:
+        return
+    n = await scan_groups()
+    await patrol_matcher.finish(f"群文件巡查完成，已删除 {n} 个违规文件")
 
 
 async def _scan_loop():
