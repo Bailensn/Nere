@@ -328,7 +328,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if not is_master(event.user_id) or event.get_plaintext().strip() != PATROL:
         return
     n = await scan_group(bot, event.group_id)
-    await patrol_matcher.finish(f"本群群文件巡查完成，已删除 {n} 个违规文件")
+    await patrol_matcher.finish(f"巡查完成，共删除{n}个文件")
 
 
 async def _scan_loop():
