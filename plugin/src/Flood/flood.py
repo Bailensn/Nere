@@ -5,7 +5,6 @@
 阈值在 Flood.json；阶梯：1 天 -> 3 天 -> 踢黑。违规次数持久化在 data/flood_counter.db。
 """
 
-import asyncio
 import sqlite3
 import time
 import unicodedata
@@ -26,7 +25,6 @@ DB = DATA / "flood_counter.db"
 
 # 第 1 次禁言 1 天，第 2 次 3 天，第 3 次踢黑（踢出并拒绝再次加群）
 STEPS = [24 * 3600, 3 * 24 * 3600, "ban"]
-RECALL_WORKERS = 5  # 撤回时最多同时发几个请求
 
 try:
     import simdjson as _json
@@ -101,17 +99,6 @@ def log(kind: str, text: str):
         f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}\n")
 
 
-async def recall_all(bot: Bot, message_ids: list[int]) -> int:
-    """并发撤回这一轮消息，最多同时 RECALL_WORKERS 个请求。"""
-    sem = asyncio.Semaphore(RECALL_WORKERS)
-
-    async def one(message_id: int) -> bool:
-        async with sem:
-            return await ops.recall(bot, message_id)
-
-    return sum(await asyncio.gather(*(one(message_id) for message_id in message_ids)))
-
-
 async def punish(bot: Bot, group_id: int, user_id: int, reason: str):
     if not ops.available(group_id, user_id):
         return
@@ -151,7 +138,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
     reason = why(kind, value, count)
     # 先处罚再撤回，限流挡住的处罚也照样清掉这一轮
     await punish(bot, event.group_id, event.user_id, reason)
-    recalled = await recall_all(bot, ids)
+    recalled = await ops.recall_many(bot, ids)
     log(
         "recall",
         f"{event.group_id} {event.user_id} 撤回刷屏消息 {recalled}/{len(ids)} 条（{reason}）",

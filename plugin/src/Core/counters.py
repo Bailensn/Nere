@@ -4,6 +4,7 @@
 「清空计数器QQ号」清掉该人在本群各类计数器的记录，不加 QQ 号则清空本群全部。
 """
 
+import asyncio
 import re
 import sqlite3
 from contextlib import closing
@@ -14,6 +15,7 @@ from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
 from plugin.src.Core.forward import send_forward
 from plugin.src.Core.guard import is_master
+from plugin.src.Core.workers import run_bounded
 
 ROOT = Path(__file__).resolve().parents[3]
 DATA = ROOT / "data"
@@ -114,11 +116,13 @@ async def stranger_name(bot: Bot, qq: int) -> str:
 
 
 async def display_names(bot: Bot, group_id: int, qqs) -> dict[int, str]:
-    """成员列表优先；查不到的人再按 QQ 号搜索。"""
+    """成员列表优先；查不到的人再按 QQ 号并发搜索。"""
     found = await member_names(bot, group_id)
-    for qq in qqs:
-        if not found.get(qq):
-            found[qq] = await stranger_name(bot, qq)
+    missing = [qq for qq in qqs if not found.get(qq)]
+    if missing:
+        names = await run_bounded(missing, lambda qq: stranger_name(bot, qq))
+        for qq, name in zip(missing, names):
+            found[qq] = name
     return found
 
 
@@ -130,15 +134,15 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if (m := re.fullmatch(rf"{CLEAR}\s*(\d*)", text)) is not None:
         qq = int(m[1]) if m[1] else None
         if qq is None:
-            if clear(event.group_id):
+            if await asyncio.to_thread(clear, event.group_id):
                 await matcher.finish("已清空本群所有计数器")
             await matcher.finish("本群暂无计数器记录")
-        if clear(event.group_id, qq):
+        if await asyncio.to_thread(clear, event.group_id, qq):
             await matcher.finish(f"已清空 QQ {qq} 的计数器")
         await matcher.finish(f"QQ {qq} 在本群没有计数器记录")
     if text != COMMAND:
         return
-    people = counts(event.group_id)
+    people = await asyncio.to_thread(counts, event.group_id)
     if not people:
         await matcher.finish("本群暂无计数器记录")
     ranked = sorted(people.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))

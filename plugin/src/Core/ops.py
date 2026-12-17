@@ -17,6 +17,8 @@ from pathlib import Path
 from nonebot.adapters.onebot.v11 import Bot
 from nonebot.log import logger
 
+from plugin.src.Core.workers import WORKERS, run_bounded
+
 LOG = Path(__file__).resolve().parents[3] / "log"
 LOG.mkdir(exist_ok=True)
 
@@ -37,7 +39,6 @@ class Ops:
     COOLDOWN = 15  # 秒：每个（群, QQ）的禁言 / 踢出 / 踢黑冷却，功能里不用再配
     HISTORY_PAGE = 50  # 每次取多少条群历史
     HISTORY_MAX_PAGES = 200  # 最多往前翻多少页，防止历史数据异常时无限遍历
-    RECALL_GAP = 0.1  # 秒：两次撤回之间的间隔
 
     def __init__(self):
         self._last: dict[tuple[int, int], float] = {}
@@ -59,6 +60,13 @@ class Ops:
         except Exception:
             return False
         return True
+
+    async def recall_many(self, bot: Bot, message_ids: list[int]) -> int:
+        """并发撤回，最多 WORKERS 个请求同时进行，返回成功条数。"""
+        results = await run_bounded(
+            message_ids, lambda message_id: self.recall(bot, message_id), WORKERS
+        )
+        return sum(results)
 
     async def recall_file(self, bot: Bot, group_id: int, file_id: str, busid: int) -> bool:
         try:
@@ -131,6 +139,7 @@ class Ops:
                 batch = [msg for msg in batch or [] if isinstance(msg, dict)]
                 if not batch:
                     break
+                eligible = []
                 for msg in batch:
                     message_id = to_int(msg.get("message_id"))
                     sender = msg.get("sender")
@@ -142,9 +151,9 @@ class Ops:
                     ):
                         continue
                     seen.add(message_id)
-                    if await self.recall(bot, message_id):
-                        recalled += 1
-                        await asyncio.sleep(self.RECALL_GAP)
+                    eligible.append(message_id)
+                if eligible:
+                    recalled += await self.recall_many(bot, eligible)
                 seqs = [to_int(msg.get("message_seq")) for msg in batch]
                 seqs = [s for s in seqs if s]
                 nxt = min(seqs) - 1 if seqs else 0  # 下一页取比这一页最旧一条更早的

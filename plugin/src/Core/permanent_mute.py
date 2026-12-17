@@ -28,6 +28,7 @@ from nonebot.log import logger
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.mute_state import fetch_members, parse_members
 from plugin.src.Core.ops import ops
+from plugin.src.Core.workers import run_bounded
 
 ROOT = Path(__file__).resolve().parents[3]
 DATA, LOG = ROOT / "data", ROOT / "log"
@@ -132,23 +133,26 @@ async def renew_due() -> int:
     bots = list(nonebot.get_bots().values())
     if not bots:
         return 0
-    renewed = 0
-    for group_id, qq in due(int(time.time())):
+
+    async def renew(item) -> int:
+        group_id, qq = item
         for bot in bots:
-            if await ops.mute(bot, group_id, qq, MUTE, force=True):
-                if qq not in permanent(group_id):
-                    if await ops.unmute(bot, group_id, qq):
-                        log("mute", f"{group_id} {qq} 续期期间记录已解除，已恢复解禁")
-                    else:
-                        log("mute", f"{group_id} {qq} 续期期间记录已解除，补解禁失败")
+            if not await ops.mute(bot, group_id, qq, MUTE, force=True):
+                continue
+            if qq not in permanent(group_id):
+                if await ops.unmute(bot, group_id, qq):
+                    log("mute", f"{group_id} {qq} 续期期间记录已解除，已恢复解禁")
                 else:
-                    mark(group_id, qq, int(time.time()))
-                    renewed += 1
-                    log("mute", f"{group_id} {qq} 永久禁言续期，禁言 {MUTE} 秒")
+                    log("mute", f"{group_id} {qq} 续期期间记录已解除，补解禁失败")
                 break
+            mark(group_id, qq, int(time.time()))
+            log("mute", f"{group_id} {qq} 永久禁言续期，禁言 {MUTE} 秒")
+            return 1
         else:
             log("mute", f"{group_id} {qq} 永久禁言续期失败")
-    return renewed
+        return 0
+
+    return sum(await run_bounded(due(int(time.time())), renew))
 
 
 async def reconcile() -> int:
@@ -156,11 +160,11 @@ async def reconcile() -> int:
     bots = list(nonebot.get_bots().values())
     if not bots:
         return 0
-    fixed = 0
-    for group_id in sorted(groups()):
+
+    async def fix_group(group_id: int) -> int:
         kept = permanent(group_id)
         if not kept:
-            continue
+            return 0
         members = None
         for bot in bots:
             current = await fetch_members(bot, group_id)
@@ -170,26 +174,30 @@ async def reconcile() -> int:
             if current is not None:
                 members = current  # 空列表先记下，继续试其它 Bot
         if not members:
-            continue
+            return 0
         names, active = parse_members(members, int(time.time()))
-        for qq in sorted(kept - set(active)):
-            if qq not in names:
-                continue
+
+        async def fix(qq: int) -> int:
             for bot in bots:
-                if await ops.mute(bot, group_id, qq, MUTE, force=True):
-                    if qq not in permanent(group_id):
-                        if await ops.unmute(bot, group_id, qq):
-                            log("mute", f"{group_id} {qq} 对账重禁期间记录已解除，已恢复解禁")
-                        else:
-                            log("mute", f"{group_id} {qq} 对账重禁期间记录已解除，补解禁失败")
+                if not await ops.mute(bot, group_id, qq, MUTE, force=True):
+                    continue
+                if qq not in permanent(group_id):
+                    if await ops.unmute(bot, group_id, qq):
+                        log("mute", f"{group_id} {qq} 对账重禁期间记录已解除，已恢复解禁")
                     else:
-                        mark(group_id, qq, int(time.time()))
-                        fixed += 1
-                        log("mute", f"{group_id} {qq} 对账重新禁言 {MUTE} 秒")
+                        log("mute", f"{group_id} {qq} 对账重禁期间记录已解除，补解禁失败")
                     break
+                mark(group_id, qq, int(time.time()))
+                log("mute", f"{group_id} {qq} 对账重新禁言 {MUTE} 秒")
+                return 1
             else:
                 log("mute", f"{group_id} {qq} 对账重新禁言失败")
-    return fixed
+            return 0
+
+        missing = [qq for qq in sorted(kept - set(active)) if qq in names]
+        return sum(await run_bounded(missing, fix))
+
+    return sum(await run_bounded(sorted(groups()), fix_group))
 
 
 async def _loop():

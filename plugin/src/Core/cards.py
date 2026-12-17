@@ -6,6 +6,7 @@
 同一层里转发节点排在卡片前面，像文件管理器里的文件夹和文件。
 """
 
+import asyncio
 import json
 import zipfile
 from pathlib import Path
@@ -16,6 +17,7 @@ from nonebot.log import logger
 
 from plugin.src.Core.forward import normalize
 from plugin.src.Core.guard import is_master
+from plugin.src.Core.workers import run_bounded
 
 COMMAND = "查名片"
 DEBUG = "查名片调试"
@@ -197,17 +199,20 @@ async def _build(
         nested = [seg for seg in normalize(raw) if seg["type"] == "forward"]
         built = False
         if nested and depth < MAX_DEPTH:
+            inners = []
             for seg in nested:
                 inner_id = str(seg["data"].get("id") or "")
                 if inner_id in path:
                     continue
-                inner = await _build(
-                    bot, group_id, seg["data"], depth + 1, path, seen, names, sender
+                inners.append(
+                    await _build(bot, group_id, seg["data"], depth + 1, path, seen, names, sender)
                 )
-                sent, ref = await _send_private(bot, inner)
-                if sent and ref:
-                    folders.append(_folder(qq or fallback, name, ref))
-                    built = True
+            if inners:
+                results = await run_bounded(inners, lambda inner: _send_private(bot, inner))
+                for sent, ref in results:
+                    if sent and ref:
+                        folders.append(_folder(qq or fallback, name, ref))
+                        built = True
         key = qq or f"name:{name}"
         if not built and (qq > 0 or name) and key not in seen:
             seen.add(key)
@@ -252,6 +257,25 @@ def _group_nodes(nodes: list, meta: dict, limit: int) -> list[list]:
     return groups
 
 
+def _save_debug(message_id: int, nodes: list, meta: dict) -> Path:
+    data = json.dumps({**meta, "nodes": nodes}, ensure_ascii=False, indent=2, default=str)
+    DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+    if len(data.encode("utf-8")) <= DEBUG_LIMIT:
+        path = DEBUG_DIR / f"forward_{message_id}.json"
+        path.write_text(data, encoding="utf-8")
+        return path
+    groups = _group_nodes(nodes, meta, DEBUG_LIMIT)
+    path = DEBUG_DIR / f"forward_{message_id}.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for index, group in enumerate(groups, 1):
+            part = {**meta, "part": index, "parts": len(groups), "nodes": group}
+            zf.writestr(
+                f"part_{index:02d}.json",
+                json.dumps(part, ensure_ascii=False, indent=2, default=str),
+            )
+    return path
+
+
 async def _debug(bot: Bot, event: GroupMessageEvent) -> None:
     """把回复的合并转发原始数据私聊给主人：短的发 json，长的按节点分组打包成 zip。"""
     reply = event.reply
@@ -269,21 +293,7 @@ async def _debug(bot: Bot, event: GroupMessageEvent) -> None:
         "forward_id": seg.data.get("id"),
         "total": total,
     }
-    data = json.dumps({**meta, "nodes": nodes}, ensure_ascii=False, indent=2, default=str)
-    DEBUG_DIR.mkdir(parents=True, exist_ok=True)
-    if len(data.encode("utf-8")) <= DEBUG_LIMIT:
-        path = DEBUG_DIR / f"forward_{reply.message_id}.json"
-        path.write_text(data, encoding="utf-8")
-    else:
-        groups = _group_nodes(nodes, meta, DEBUG_LIMIT)
-        path = DEBUG_DIR / f"forward_{reply.message_id}.zip"
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-            for index, group in enumerate(groups, 1):
-                part = {**meta, "part": index, "parts": len(groups), "nodes": group}
-                zf.writestr(
-                    f"part_{index:02d}.json",
-                    json.dumps(part, ensure_ascii=False, indent=2, default=str),
-                )
+    path = await asyncio.to_thread(_save_debug, reply.message_id, nodes, meta)
     try:
         await bot.send_private_msg(
             user_id=event.user_id, message=f"{reply.message_id}\n共有 {total} 项数据"

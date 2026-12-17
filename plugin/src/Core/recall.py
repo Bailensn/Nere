@@ -1,7 +1,6 @@
 """撤回消息：仅主人发送「撤回N」，撤回等级低于机器人的成员共 N 条消息；
 回复某人时只撤回该人的 N 条。主人自身群等级不影响，机器人需要群管理员权限。"""
 
-import asyncio
 import re
 
 from nonebot import on_message
@@ -10,6 +9,7 @@ from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.mute_state import fetch_members
 from plugin.src.Core.ops import log, ops, to_int
+from plugin.src.Core.workers import WORKERS
 
 COMMAND = re.compile(r"撤回\s*(\d+)")
 RANK = {"member": 1, "admin": 2, "owner": 3}
@@ -106,9 +106,8 @@ async def _(bot: Bot, event: GroupMessageEvent):
                 key=lambda msg: to_int(msg.get("message_seq") or msg.get("message_id")),
                 reverse=True,
             )
+            candidates = []
             for msg in batch:
-                if recalled >= count:
-                    break
                 message_id = to_int(msg.get("message_id"))
                 sender = msg.get("sender")
                 sender = sender if isinstance(sender, dict) else {}
@@ -131,11 +130,15 @@ async def _(bot: Bot, event: GroupMessageEvent):
                     role = roles.get(qq) or sender.get("role")
                     if _rank(role) >= limit_rank:
                         continue
-                if await ops.recall(bot, message_id):
-                    recalled += 1
-                    await asyncio.sleep(ops.RECALL_GAP)
-                else:
-                    failed += 1
+                candidates.append(message_id)
+            index = 0
+            while index < len(candidates) and recalled < count:
+                size = min(count - recalled, WORKERS)
+                batch_ids = candidates[index : index + size]
+                index += len(batch_ids)
+                ok = await ops.recall_many(bot, batch_ids)
+                recalled += ok
+                failed += len(batch_ids) - ok
             if recalled >= count:
                 break
             seqs = [to_int(msg.get("message_seq")) for msg in batch]

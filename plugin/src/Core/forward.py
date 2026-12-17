@@ -2,6 +2,8 @@
 
 from typing import Any, AsyncIterator
 
+from plugin.src.Core.workers import run_bounded
+
 MAX_DEPTH = 3
 MAX_NODES = 200
 PAGE = 100  # 合并转发每页最多节点数
@@ -95,13 +97,13 @@ async def send_forward(bot, group_id: int, nodes: list[dict]) -> None:
     if len(pages) == 1:
         await bot.send_group_forward_msg(group_id=group_id, messages=pages[0])
         return
+    responses = await run_bounded(
+        pages, lambda page: bot.send_group_forward_msg(group_id=group_id, messages=page)
+    )
     ids = []
-    for page in pages:
-        resp = await bot.send_group_forward_msg(group_id=group_id, messages=page)
+    for resp in responses:
         mid = resp.get("message_id") if isinstance(resp, dict) else None
-        if mid is None:  # 拿不到 id 就套不了外层，剩下的分页按普通转发补发
-            for rest in pages[len(ids) + 1 :]:
-                await bot.send_group_forward_msg(group_id=group_id, messages=rest)
+        if mid is None:  # 拿不到全部 id 就套不了外层，分页已各自发出
             return
         ids.append(mid)
     await bot.send_group_forward_msg(

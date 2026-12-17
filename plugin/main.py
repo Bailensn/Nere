@@ -19,6 +19,7 @@ from plugin.src.Flood import flood
 from plugin.src.LinkQRs import lqs
 from plugin.src.Core import counters, export, permanent_mute, mute_admin, recall
 from plugin.src.Core.guard import MASTERS
+from plugin.src.Core.workers import run_bounded
 
 try:
     from plugin.src.Core import cards
@@ -81,7 +82,7 @@ def _write_zip(batch: list[_Error]) -> Path:
 
 
 async def _send(batch: list[_Error]) -> None:
-    path = _write_zip(batch)
+    path = await asyncio.to_thread(_write_zip, batch)
     if not MASTERS:
         logger.warning(f"MASTERS 为空，错误报告只落盘：{path}")
         return
@@ -96,12 +97,13 @@ async def _send(batch: list[_Error]) -> None:
     if len(batch) > MAX_LINES:
         lines.append(f"…另有 {len(batch) - MAX_LINES} 条，见附件")
     text = "\n".join(lines)
-    for master in MASTERS:
+
+    async def one(master):
         try:
             await bot.send_private_msg(user_id=int(master), message=text)
         except Exception as e:
             logger.warning(f"错误报告发送失败（{master}）：{e}")
-            continue
+            return
         try:
             await bot.call_api(
                 "upload_private_file",
@@ -111,6 +113,8 @@ async def _send(batch: list[_Error]) -> None:
             )
         except Exception as e:
             logger.warning(f"错误报告附件发送失败（{master}）：{e}")
+
+    await run_bounded(MASTERS, one)
 
 
 def _ensure_task() -> None:

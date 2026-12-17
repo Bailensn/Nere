@@ -17,6 +17,7 @@ from plugin.src.Core.guard import is_admin_or_owner, is_master
 from plugin.src.Core.permanent_mute import mark, permanent, take, take_group
 from plugin.src.Core.mute_state import fetch_members, parse_members
 from plugin.src.Core.ops import log, ops
+from plugin.src.Core.workers import run_bounded
 
 COMMAND = "查看禁言列表"
 UNMUTE = re.compile(r"解禁\s*(\d+)")
@@ -90,20 +91,23 @@ async def unmute_all(bot: Bot, group_id: int) -> str:
     targets = sorted(set(active) | set(saved))
     if not targets:
         return "本群当前没有禁言"
-    failed: list[int] = []
-    for qq in targets:
+
+    async def unmute(qq: int) -> bool:
         if qq in names:
             if await ops.unmute(bot, group_id, qq):
                 suffix = "，取消永久禁言" if qq in saved else ""
                 log("mute", f"{group_id} {qq} 解禁{suffix}")
-            else:
-                if qq in saved:
-                    mark(group_id, qq, saved[qq])
-                log("mute", f"{group_id} {qq} 解禁失败")
-                failed.append(qq)
-        else:
-            await ops.unmute(bot, group_id, qq)  # 成员列表可能不全：尽力解禁
-            log("mute", f"{group_id} {qq} 解除永久禁言（当前未禁言）")
+                return True
+            if qq in saved:
+                mark(group_id, qq, saved[qq])
+            log("mute", f"{group_id} {qq} 解禁失败")
+            return False
+        await ops.unmute(bot, group_id, qq)  # 成员列表可能不全：尽力解禁
+        log("mute", f"{group_id} {qq} 解除永久禁言（当前未禁言）")
+        return True
+
+    results = await run_bounded(targets, unmute)
+    failed = [qq for qq, ok in zip(targets, results) if not ok]
     if failed:
         return (
             f"已解禁 {len(targets) - len(failed)} 人，失败 {len(failed)} 人："

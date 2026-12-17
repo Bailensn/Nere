@@ -27,6 +27,7 @@ from nonebot.log import logger
 from plugin.src.Core.forward import iter_forward, normalize
 from plugin.src.Core.guard import is_exempt
 from plugin.src.Core.ops import ops
+from plugin.src.Core.workers import run_bounded
 
 ROOT = Path(__file__).resolve().parents[3]
 DATA, LOG = ROOT / "data", ROOT / "log"
@@ -232,16 +233,18 @@ async def qr_text(bot: Bot, data: dict) -> str | None:
 
 
 async def scan_images(bot: Bot, segments, budget: list[int]) -> str | None:
+    images = []
     for seg in segments:
         if budget[0] <= 0:
             break
         if seg["type"] != "image":
             continue
         budget[0] -= 1
-        text = await qr_text(bot, seg["data"])
-        if text is not None:
-            return text
-    return None
+        images.append(seg["data"])
+    if not images:
+        return None
+    texts = await run_bounded(images, lambda data: qr_text(bot, data))
+    return next((text for text in texts if text is not None), None)
 
 
 def text_of(segments) -> str:

@@ -10,6 +10,7 @@ from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageEvent
 from nonebot.log import logger
 
 from plugin.src.Core.guard import MASTERS, is_master
+from plugin.src.Core.workers import run_bounded
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCES = (ROOT / "data", ROOT / "log")
@@ -36,10 +37,10 @@ def pack() -> tuple[Path, int, int]:
 
 
 async def send(bot: Bot, path: Path, files: int, size: int) -> bool:
-    """逐个主人私发，返回是否至少发出去一份。"""
+    """并发私发主人，返回是否至少发出去一份。"""
     text = f"[数据导出] {files} 个文件，共 {size / 1024:.1f} KB"
-    sent = False
-    for master in MASTERS:
+
+    async def one(master) -> bool:
         try:
             await bot.send_private_msg(user_id=int(master), message=text)
             await bot.call_api(
@@ -48,10 +49,12 @@ async def send(bot: Bot, path: Path, files: int, size: int) -> bool:
                 file=str(path),
                 name=path.name,
             )
-            sent = True
+            return True
         except Exception as exc:
             logger.warning(f"数据导出发送失败（{master}）：{exc}")
-    return sent
+            return False
+
+    return any(await run_bounded(MASTERS, one))
 
 
 @matcher.handle()

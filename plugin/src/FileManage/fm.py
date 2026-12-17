@@ -23,6 +23,7 @@ from nonebot.log import logger
 from plugin.src.Core.forward import iter_forward
 from plugin.src.Core.guard import is_exempt, is_master
 from plugin.src.Core.ops import ops
+from plugin.src.Core.workers import run_bounded
 
 ROOT = Path(__file__).resolve().parents[3]
 DATA, LOG = ROOT / "data", ROOT / "log"
@@ -200,31 +201,36 @@ async def _(bot: Bot, event: GroupMessageEvent):
 
 
 async def group_files(bot: Bot, group_id: int):
-    """遍历群根目录及子目录，逐条产出文件。"""
+    """并发遍历群根目录及子目录，逐条产出文件。"""
     pending = [None]
     seen: set[str] = set()
-    while pending:
-        folder_id = pending.pop()
+
+    async def fetch(folder_id):
         api = "get_group_files_by_folder" if folder_id else "get_group_root_files"
         params = {"group_id": group_id}
         if folder_id:
             params["folder_id"] = folder_id
         try:
-            data = await bot.call_api(api, **params)
+            return await bot.call_api(api, **params)
         except Exception:
             logger.exception(f"获取群 {group_id} 文件列表失败（folder={folder_id}）")
-            continue
-        if not isinstance(data, dict):
-            continue
-        for file in data.get("files") or []:
-            if isinstance(file, dict):
-                yield file
-        for folder in data.get("folders") or []:
-            folder_id = folder.get("folder_id") if isinstance(folder, dict) else None
-            folder_id = str(folder_id) if folder_id else ""
-            if folder_id and folder_id not in seen:
-                seen.add(folder_id)
-                pending.append(folder_id)
+            return None
+
+    while pending:
+        results = await run_bounded(pending, fetch)
+        pending = []
+        for data in results:
+            if not isinstance(data, dict):
+                continue
+            for file in data.get("files") or []:
+                if isinstance(file, dict):
+                    yield file
+            for folder in data.get("folders") or []:
+                folder_id = folder.get("folder_id") if isinstance(folder, dict) else None
+                folder_id = str(folder_id) if folder_id else ""
+                if folder_id and folder_id not in seen:
+                    seen.add(folder_id)
+                    pending.append(folder_id)
 
 
 async def is_scan_exempt(bot: Bot, group_id: int, user_id: int) -> bool:
@@ -241,53 +247,76 @@ async def is_scan_exempt(bot: Bot, group_id: int, user_id: int) -> bool:
 
 
 async def scan_group(bot: Bot, group_id: int) -> int:
-    recalled = 0
-    exempt: dict[int, bool] = {}
-    async for file in group_files(bot, group_id):
+    files = [file async for file in group_files(bot, group_id)]
+    uploaders = sorted(
+        {
+            to_int(file.get("uploader") or file.get("uploader_id") or file.get("user_id"))
+            for file in files
+        }
+    )
+    exempt = dict(
+        zip(
+            uploaders,
+            await run_bounded(
+                uploaders, lambda uploader: is_scan_exempt(bot, group_id, uploader)
+            ),
+        )
+    )
+
+    async def one(file) -> int:
         info = file_info(file)
         if not info:
-            continue
+            return 0
         name, size, file_id, busid = info
         if not file_id:
-            continue
+            return 0
         uploader = to_int(file.get("uploader") or file.get("uploader_id") or file.get("user_id"))
-        if uploader not in exempt:
-            exempt[uploader] = await is_scan_exempt(bot, group_id, uploader)
-        if exempt[uploader]:
-            continue
+        if exempt.get(uploader):
+            return 0
         reason = detect(name, size)
         if not reason:
-            continue
+            return 0
         deleted = await ops.recall_file(bot, group_id, str(file_id), to_int(busid))
-        if deleted:
-            recalled += 1
         log(
             "recall",
             f"{group_id} {uploader} 定期扫描撤回群文件 “{name}”（{reason}）"
             + ("，已删除" if deleted else "，删除接口失败"),
         )
-    return recalled
+        return int(deleted)
+
+    return sum(await run_bounded(files, one))
 
 
 async def scan_groups() -> int:
-    total = 0
+    bots = list(nonebot.get_bots().values())
     seen: set[int] = set()
-    for bot in list(nonebot.get_bots().values()):
+    jobs = []
+
+    async def list_groups(bot):
         try:
             groups = await bot.call_api("get_group_list")
         except Exception:
             logger.exception("获取群列表失败")
-            continue
-        for group in groups if isinstance(groups, list) else []:
+            return []
+        return groups if isinstance(groups, list) else []
+
+    for bot, groups in zip(bots, await run_bounded(bots, list_groups)):
+        for group in groups:
             group_id = to_int(group.get("group_id")) if isinstance(group, dict) else 0
             if not group_id or group_id in seen:
                 continue
             seen.add(group_id)
-            try:
-                total += await scan_group(bot, group_id)
-            except Exception:
-                logger.exception(f"扫描群 {group_id} 文件失败")
-    return total
+            jobs.append((bot, group_id))
+
+    async def one(job) -> int:
+        bot, group_id = job
+        try:
+            return await scan_group(bot, group_id)
+        except Exception:
+            logger.exception(f"扫描群 {group_id} 文件失败")
+            return 0
+
+    return sum(await run_bounded(jobs, one))
 
 
 async def _scan_loop():
