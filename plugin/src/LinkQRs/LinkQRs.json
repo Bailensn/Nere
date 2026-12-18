@@ -3,6 +3,11 @@
     "enabled": true,
     "allow": []
   },
+  "numbers": {
+    "enabled": true,
+    "min_digits": 8,
+    "max_digits": 12
+  },
   "qr": {
     "enabled": true,
     "max_bytes": 8388608,

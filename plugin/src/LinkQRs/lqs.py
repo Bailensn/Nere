@@ -1,4 +1,4 @@
-"""链接 / 二维码检测：命中后撤回消息，并按次数阶梯禁言、踢黑。
+"""链接 / 二维码 / 群号检测：命中后撤回消息，并按次数阶梯禁言、踢黑。
 
 链接规则参考 MT 管理器 Markdown 语法文件里的 urlRegex：
 - 带 scheme 的 http(s) / ftp 链接；
@@ -7,7 +7,8 @@ TLD 后不能紧跟标识符字符，避免把 rel.plt 这类文本当成链接�
 “域名后缀恰好是文件扩展名”的写法也直接放过，避免误伤代码 / 文件名。
 
 二维码用 zxing-cpp 解码（Pillow 读图）。图片超过 qr.max_bytes、单条消息超过
-qr.max_images 张时跳过。全程不发送消息，只写 log/ 下的日志；违规次数持久化在
+qr.max_images 张时跳过。群号按 numbers.min_digits ~ max_digits 位的数字串识别，
+位宽可在 LinkQRs.json 里调整。全程不发送消息，只写 log/ 下的日志；违规次数持久化在
 data/linkqr_counter.db。惩罚阶梯与 FileManage/fm.py 一致：1 小时 -> 1 天 -> 踢黑。
 """
 
@@ -45,6 +46,7 @@ except ImportError:  # 部署环境没装 pysimdjson 时退回标准库，规则
 
 CONFIG = _json.loads(Path(__file__).with_name("LinkQRs.json").read_text("utf-8"))
 LINKS_CFG = CONFIG.get("links") or {}
+NUMBERS_CFG = CONFIG.get("numbers") or {}
 QR_CFG = CONFIG.get("qr") or {}
 LINKS_ON = bool(LINKS_CFG.get("enabled", True))
 ALLOW = [
@@ -52,6 +54,9 @@ ALLOW = [
     for host in LINKS_CFG.get("allow") or []
     if str(host).strip()
 ]
+NUMBERS_ON = bool(NUMBERS_CFG.get("enabled", True))
+NUM_MIN = max(1, int(NUMBERS_CFG.get("min_digits", 8)))
+NUM_MAX = max(NUM_MIN, int(NUMBERS_CFG.get("max_digits", 12)))
 QR_ON = bool(QR_CFG.get("enabled", True))
 QR_MAX_BYTES = max(0, int(QR_CFG.get("max_bytes", 8 * 1024 * 1024)))
 QR_MAX_IMAGES = max(0, int(QR_CFG.get("max_images", 3)))
@@ -105,6 +110,9 @@ URL_RE = re.compile(
 # 匹配收尾时去掉的标点（半角 / 全角）
 _TRIM = ".,;:!?)]}>，。；：！？、）】》」』"
 
+# 群号 / QQ 号：QQ 号段不以 0 开头；前后不能再接数字，避免把更长的单号截一段出来
+NUMBER_RE = re.compile(rf"(?<!\d)[1-9]\d{{{NUM_MIN - 1},{NUM_MAX - 1}}}(?!\d)")
+
 matcher = on_message()
 
 
@@ -145,6 +153,16 @@ def find_link(text: str) -> str | None:
         url = match.group(0).rstrip(_TRIM)
         if url and not file_like(url) and not allowed(url):
             return url
+    return None
+
+
+def find_number(text: str) -> str | None:
+    text = plain(text)
+    spans = [match.span() for match in URL_RE.finditer(text)]
+    for match in NUMBER_RE.finditer(text):
+        if any(start <= match.start() < end for start, end in spans):
+            continue
+        return match.group(0)
     return None
 
 
@@ -297,6 +315,10 @@ async def _(bot: Bot, event: GroupMessageEvent):
         url = find_link(event.get_plaintext())
         if url:
             hit = ("链接", url)
+    if hit is None and NUMBERS_ON:
+        number = find_number(event.get_plaintext())
+        if number:
+            hit = ("群号", number)
     if hit is None and QR_ON and budget[0] > 0:
         text = await scan_images(bot, outer, budget)
         if text is not None:
@@ -307,6 +329,11 @@ async def _(bot: Bot, event: GroupMessageEvent):
                 url = find_link(text_of(segments))
                 if url:
                     hit = ("转发中的链接", url)
+                    break
+            if NUMBERS_ON:
+                number = find_number(text_of(segments))
+                if number:
+                    hit = ("转发中的群号", number)
                     break
             if QR_ON and budget[0] > 0:
                 text = await scan_images(bot, segments, budget)
