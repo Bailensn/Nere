@@ -30,46 +30,29 @@ RULES: dict[str, list] = {
     ).items()
 }
 
-# Martian.json：chars 是火星文单字 / 拆字对应，aliases 是拼音 / 缩写对应，
-# strip 是词里常见的装饰偏旁 / 假名，protect 是含“沙”的普通词（不当火星文拆）
+# Martian.json：chars 是常用火星文 / 繁体 / 拆字对应，aliases 是常见拼音 / 缩写，
+# protect 是含“沙”的普通词（不当火星文拆），strip 是常被插在词里的装饰符号
 _MARTIAN = _json.loads(Path(__file__).with_name("Martian.json").read_text("utf-8"))
 _CHARS: dict[str, str] = _MARTIAN["chars"]
 _ALIASES: dict[str, str] = _MARTIAN["aliases"]
-_PROTECT = sorted(_MARTIAN.get("protect", []), key=len, reverse=True)
+_PROTECT = _MARTIAN.get("protect", [])
 _STRIP = set(_MARTIAN.get("strip", ""))
 _CHAR_KEYS = sorted(_CHARS, key=len, reverse=True)
-_ALIAS_KEYS = sorted(_ALIASES, key=len, reverse=True)
+_ALIAS_RE = re.compile(
+    r"(?<![a-z0-9])(?:"
+    + "|".join(map(re.escape, sorted(_ALIASES, key=len, reverse=True)))
+    + r")(?![a-z0-9])"
+)
 
 # 全角句读先换成「。」当断句，NFKC 后也不会被当成符号删掉；其余符号、空白、零宽字符全删
 _SENTENCE = dict.fromkeys(map(ord, "，。！？；：、…—～"), "。")
 
 
-def _aliases(text: str) -> str:
-    def one(m: re.Match) -> str:
-        run, out, i = m[0], [], 0
-        while i < len(run):
-            for key in _ALIAS_KEYS:
-                if not run.startswith(key, i):
-                    continue
-                if key == "s":  # s 后面跟逼算“傻”，否则算“死”（s了）
-                    nxt = text[m.start() + i + 1 : m.start() + i + 2]
-                    out.append(_ALIASES["s"] if _CHARS.get(nxt, nxt) == "逼" else "死")
-                else:
-                    out.append(_ALIASES[key])
-                i += len(key)
-                break
-            else:
-                return run  # 拼不上就整个原样保留，避免误伤英文单词
-        return "".join(out)
-
-    return re.sub(r"[a-z]+", one, text)
-
-
 def normalize(text: str) -> str:
     text = unicodedata.normalize("NFKC", text.translate(_SENTENCE)).lower()
     text = "".join(ch for ch in text if ch.isalnum() or ch == "。")
-    text = _aliases(text)
-    for word in _PROTECT:  # 长沙 / 风沙 / 泥沙 这类词里的“沙”不是火星文，整个换成断句符
+    text = _ALIAS_RE.sub(lambda m: _ALIASES[m[0]], text)
+    for word in _PROTECT:  # 长沙 / 风沙 / 泥沙 这类词里的“沙”不是火星文
         text = text.replace(word, "。")
     for src in _CHAR_KEYS:
         text = text.replace(src, _CHARS[src])
