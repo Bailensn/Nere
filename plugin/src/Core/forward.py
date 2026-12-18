@@ -89,23 +89,27 @@ def _wrapper(bot, page: int, message_id) -> dict:
     }
 
 
-async def send_forward(bot, group_id: int, nodes: list[dict]) -> None:
-    """发送合并转发；超过 PAGE 个节点时拆页，再把各页套进外层转发。"""
+async def send_forward(
+    bot, target: int, nodes: list[dict], *, private: bool = False
+) -> None:
+    """发送合并转发；默认发到群，private=True 时发到私聊。超过 PAGE 个节点时拆页，再把各页套进外层转发。"""
     if not nodes:
         return
+
+    async def send(messages):
+        if private:
+            return await bot.send_private_forward_msg(user_id=target, messages=messages)
+        return await bot.send_group_forward_msg(group_id=target, messages=messages)
+
     pages = [nodes[i : i + PAGE] for i in range(0, len(nodes), PAGE)]
     if len(pages) == 1:
-        await bot.send_group_forward_msg(group_id=group_id, messages=pages[0])
+        await send(pages[0])
         return
-    responses = await run_bounded(
-        pages, lambda page: bot.send_group_forward_msg(group_id=group_id, messages=page)
-    )
+    responses = await run_bounded(pages, send)
     ids = []
     for resp in responses:
         mid = resp.get("message_id") if isinstance(resp, dict) else None
         if mid is None:  # 拿不到全部 id 就套不了外层，分页已各自发出
             return
         ids.append(mid)
-    await bot.send_group_forward_msg(
-        group_id=group_id, messages=[_wrapper(bot, i, m) for i, m in enumerate(ids, 1)]
-    )
+    await send([_wrapper(bot, i, m) for i, m in enumerate(ids, 1)])

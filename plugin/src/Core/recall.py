@@ -1,17 +1,25 @@
 """撤回消息：仅主人发送「撤回N」，撤回等级低于机器人的成员共 N 条消息；
-回复某人时只撤回该人的 N 条。主人自身群等级不影响，机器人需要群管理员权限。"""
+回复某人时只撤回该人的 N 条；私聊可发送「在群<群号>撤回<N> [QQ]」操作指定群，
+带 QQ 时只撤回该 QQ。主人自身群等级不影响，机器人需要群管理员权限。"""
 
 import re
 
 from nonebot import on_message
-from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
+from nonebot.adapters.onebot.v11 import (
+    Bot,
+    GroupMessageEvent,
+    MessageEvent,
+    PrivateMessageEvent,
+)
 
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.mute_state import fetch_members
 from plugin.src.Core.ops import log, ops, to_int
+from plugin.src.Core.remote import parse_remote
 from plugin.src.Core.workers import WORKERS
 
 COMMAND = re.compile(r"撤回\s*(\d+)")
+PRIVATE_COMMAND = re.compile(r"撤回\s*(\d+)(?:\s+(\d+))?")
 RANK = {"member": 1, "admin": 2, "owner": 3}
 PAGE = 50
 MAX_PAGES = 200
@@ -45,46 +53,43 @@ async def _member_role(bot: Bot, group_id: int, qq: int) -> str | None:
     return info.get("role") if isinstance(info, dict) else None
 
 
-@matcher.handle()
-async def _(bot: Bot, event: GroupMessageEvent):
-    if not isinstance(event, GroupMessageEvent) or not is_master(event.user_id):
-        return
-    matched = COMMAND.fullmatch(event.get_plaintext().strip())
-    if matched is None:
-        return
-    count = int(matched[1])
+async def recall_messages(
+    bot: Bot,
+    event: MessageEvent,
+    group_id: int,
+    count: int,
+    target: int | None = None,
+) -> str:
+    """按机器人等级撤回 count 条消息；群聊回复某人或 target 指定时只撤回该 QQ。"""
     if count <= 0:
-        await matcher.finish("撤回数量需大于 0")
-        return
-    roles = await _roles(bot, event.group_id)
-    bot_role = roles.get(event.self_id) or await _member_role(bot, event.group_id, event.self_id)
+        return "撤回数量需大于 0"
+    roles = await _roles(bot, group_id)
+    bot_role = roles.get(event.self_id) or await _member_role(bot, group_id, event.self_id)
     if _rank(bot_role) < 2:
-        await matcher.finish("撤回失败：请确认机器人在群内且有管理员权限")
-        return
+        return "撤回失败：请确认机器人在群内且有管理员权限"
     limit_rank = _rank(bot_role)
 
-    reply = event.reply
-    target = to_int(reply.sender.user_id) if reply is not None else 0
+    reply = getattr(event, "reply", None) if isinstance(event, GroupMessageEvent) else None
+    reply_role = None
     if reply is not None:
+        target = to_int(reply.sender.user_id)
+        reply_role = getattr(reply.sender, "role", None)
+    if target is not None:
         if target <= 0:
-            await matcher.finish("查不到要撤回的人")
-            return
+            return "查不到要撤回的人"
         if target == event.self_id:
-            await matcher.finish("不能撤回机器人自己")
-            return
+            return "不能撤回机器人自己"
         if is_master(target):
-            await matcher.finish("不能撤回主人")
-            return
-        role = roles.get(target) or getattr(reply.sender, "role", None)
+            return "不能撤回主人"
+        role = roles.get(target) or reply_role
         if not role:
-            role = await _member_role(bot, event.group_id, target)
+            role = await _member_role(bot, group_id, target)
         if _rank(role) == 0:
-            await matcher.finish("查不到要撤回的人")
-            return
+            return "查不到要撤回的人"
         if _rank(role) >= limit_rank:
-            await matcher.finish("只能撤回等级更低的成员的消息")
-            return
+            return "只能撤回等级更低的成员的消息"
 
+    skip_id = event.message_id if isinstance(event, GroupMessageEvent) else 0
     recalled = failed = pages = 0
     capped = False
     seen: set[int] = set()
@@ -94,7 +99,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
             pages += 1
             resp = await bot.call_api(
                 "get_group_msg_history",
-                group_id=event.group_id,
+                group_id=group_id,
                 message_seq=seq,
                 count=PAGE,
             )
@@ -115,13 +120,13 @@ async def _(bot: Bot, event: GroupMessageEvent):
                 if (
                     not message_id
                     or message_id in seen
-                    or message_id == event.message_id
+                    or message_id == skip_id
                     or qq <= 0
                     or qq == event.self_id
                 ):
                     continue
                 seen.add(message_id)
-                if reply is not None:
+                if target is not None:
                     if qq != target:
                         continue
                 else:
@@ -150,12 +155,12 @@ async def _(bot: Bot, event: GroupMessageEvent):
         else:
             capped = recalled < count
     except Exception as e:
-        log("recall", f"{event.group_id} {event.user_id} 批量撤回失败：{e}")
-        await matcher.finish(f"撤回失败：获取群历史消息失败（已撤回 {recalled} 条）")
+        log("recall", f"{group_id} {event.user_id} 批量撤回失败：{e}")
+        return f"撤回失败：获取群历史消息失败（已撤回 {recalled} 条）"
 
     log(
         "recall",
-        f"{event.group_id} {event.user_id} 批量撤回 {recalled}/{count} 条"
+        f"{group_id} {event.user_id} 批量撤回 {recalled}/{count} 条"
         + (f"（指定 QQ {target}）" if target else "")
         + (f"（失败 {failed} 条）" if failed else "")
         + (f"（翻 {pages} 页）" if pages else ""),
@@ -165,4 +170,33 @@ async def _(bot: Bot, event: GroupMessageEvent):
         text += f"，失败 {failed} 条"
     if recalled < count:
         text += "（已达翻页上限）" if capped else "（符合条件的消息不足）"
-    await matcher.finish(text)
+    return text
+
+
+@matcher.handle()
+async def _(bot: Bot, event: GroupMessageEvent):
+    if not isinstance(event, GroupMessageEvent) or not is_master(event.user_id):
+        return
+    matched = COMMAND.fullmatch(event.get_plaintext().strip())
+    if matched is None:
+        return
+    await matcher.finish(
+        await recall_messages(bot, event, event.group_id, int(matched[1]))
+    )
+
+
+@matcher.handle()
+async def _(bot: Bot, event: PrivateMessageEvent):
+    remote = parse_remote(event)
+    if remote is None:
+        return
+    group_id, text = remote
+    matched = PRIVATE_COMMAND.fullmatch(text)
+    if matched is None:
+        return
+    if group_id <= 0:
+        await matcher.finish("群号无效")
+    target = int(matched[2]) if matched[2] is not None else None
+    await matcher.finish(
+        await recall_messages(bot, event, group_id, int(matched[1]), target)
+    )

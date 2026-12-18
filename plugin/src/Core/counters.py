@@ -1,7 +1,8 @@
-"""主人发送「查看计数器」时，把本群每人的违禁词 / 群文件 / 链接 / 刷屏计数以聊天记录转发发送。
+"""主人发送「查看计数器」时，把本群每人的违禁词 / 群文件 / 链接 / 刷屏计数以聊天记录转发发送；
+私聊发送「在群<群号>查看计数器」则查看目标群，结果私聊发回。
 
 节点带昵称与 QQ 号，按总次数从大到小；100 人一条合并转发，超过 100 人时把各条转发再套进一条转发。
-「清空计数器QQ号」清掉该人在本群各类计数器的记录，不加 QQ 号则清空本群全部。
+「清空计数器QQ号」清掉该人在本群各类计数器的记录，不加 QQ 号则清空本群全部；私聊可用「在群<群号>清空计数器[QQ]」。
 """
 
 import asyncio
@@ -11,10 +12,16 @@ from contextlib import closing
 from pathlib import Path
 
 from nonebot import on_message
-from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
+from nonebot.adapters.onebot.v11 import (
+    Bot,
+    GroupMessageEvent,
+    MessageEvent,
+    PrivateMessageEvent,
+)
 
 from plugin.src.Core.forward import send_forward
 from plugin.src.Core.guard import is_master
+from plugin.src.Core.remote import parse_remote
 from plugin.src.Core.workers import run_bounded
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -127,28 +134,43 @@ async def display_names(bot: Bot, group_id: int, qqs) -> dict[int, str]:
 
 
 @matcher.handle()
-async def _(bot: Bot, event: GroupMessageEvent):
-    if not isinstance(event, GroupMessageEvent) or not is_master(event.user_id):
+async def _(bot: Bot, event: MessageEvent):
+    if not is_master(event.user_id):
         return
-    text = event.get_plaintext().strip()
+    if isinstance(event, GroupMessageEvent):
+        group_id, text = event.group_id, event.get_plaintext().strip()
+    elif isinstance(event, PrivateMessageEvent):
+        remote = parse_remote(event)
+        if remote is None:
+            return
+        group_id, text = remote
+    else:
+        return
+    private = isinstance(event, PrivateMessageEvent)
+    label = f"群 {group_id} " if private else "本群"
     if (m := re.fullmatch(rf"{CLEAR}\s*(\d*)", text)) is not None:
         qq = int(m[1]) if m[1] else None
+        if group_id <= 0:
+            await matcher.finish("群号无效")
         if qq is None:
-            if await asyncio.to_thread(clear, event.group_id):
-                await matcher.finish("已清空本群所有计数器")
-            await matcher.finish("本群暂无计数器记录")
-        if await asyncio.to_thread(clear, event.group_id, qq):
+            if await asyncio.to_thread(clear, group_id):
+                await matcher.finish(f"已清空{label}所有计数器")
+            await matcher.finish(f"{label}暂无计数器记录")
+        if await asyncio.to_thread(clear, group_id, qq):
             await matcher.finish(f"已清空 QQ {qq} 的计数器")
-        await matcher.finish(f"QQ {qq} 在本群没有计数器记录")
+        await matcher.finish(f"QQ {qq} 在{label}没有计数器记录")
     if text != COMMAND:
         return
-    people = await asyncio.to_thread(counts, event.group_id)
+    if group_id <= 0:
+        await matcher.finish("群号无效")
+    people = await asyncio.to_thread(counts, group_id)
     if not people:
-        await matcher.finish("本群暂无计数器记录")
+        await matcher.finish(f"{label}暂无计数器记录")
     ranked = sorted(people.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))
-    name_of = await display_names(bot, event.group_id, people)
+    name_of = await display_names(bot, group_id, people)
     await send_forward(
         bot,
-        event.group_id,
+        event.user_id if private else group_id,
         [node(qq, values, name_of.get(qq, "")) for qq, values in ranked],
+        private=private,
     )

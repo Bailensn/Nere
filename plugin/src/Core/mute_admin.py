@@ -2,7 +2,7 @@
 
 正常禁言读强制刷新后的群成员列表 shut_up_timestamp，永久禁言读 permanent_mute 的记录；
 列表以合并转发发到本群，解禁时间精确到分钟，永久禁言显示「永久禁言」。
-仅主人和本群群主 / 管理员可用。
+群内仅主人和本群群主 / 管理员可用；主人私聊「在群<群号><指令>」操作指定群时，列表发到私聊。
 """
 
 import re
@@ -10,13 +10,18 @@ import time
 from datetime import datetime
 
 from nonebot import on_message
-from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
+from nonebot.adapters.onebot.v11 import (
+    Bot,
+    GroupMessageEvent,
+    PrivateMessageEvent,
+)
 
 from plugin.src.Core.forward import send_forward
 from plugin.src.Core.guard import is_admin_or_owner, is_master
-from plugin.src.Core.permanent_mute import mark, permanent, take, take_group
 from plugin.src.Core.mute_state import fetch_members, parse_members
 from plugin.src.Core.ops import log, ops
+from plugin.src.Core.permanent_mute import mark, permanent, take, take_group
+from plugin.src.Core.remote import parse_remote
 from plugin.src.Core.workers import run_bounded
 
 COMMAND = "查看禁言列表"
@@ -38,8 +43,8 @@ def _node(qq: int, name: str, until: str) -> dict:
     }
 
 
-async def list_mutes(bot: Bot, group_id: int) -> str | None:
-    """把禁言列表以合并转发发到群里；无禁言或取成员失败时返回提示文本。"""
+async def list_mutes(bot: Bot, group_id: int, target: int | None = None) -> str | None:
+    """把禁言列表以合并转发发到群里；target 给定时发到该 QQ 私聊。无禁言或取成员失败时返回提示文本。"""
     members = await fetch_members(bot, group_id)
     if members is None:
         return "获取群成员列表失败"
@@ -54,7 +59,12 @@ async def list_mutes(bot: Bot, group_id: int) -> str | None:
     entries += [(qq, names.get(qq, ""), "永久禁言") for qq in sorted(kept)]
     if not entries:
         return "本群当前没有禁言"
-    await send_forward(bot, group_id, [_node(*entry) for entry in entries])
+    await send_forward(
+        bot,
+        group_id if target is None else target,
+        [_node(*entry) for entry in entries],
+        private=target is not None,
+    )
     return None
 
 
@@ -116,21 +126,39 @@ async def unmute_all(bot: Bot, group_id: int) -> str:
     return f"已全部解禁（{len(targets)} 人）"
 
 
+async def _dispatch(
+    bot: Bot, group_id: int, text: str, target: int | None = None
+) -> str | None:
+    """执行指令，返回要回复的文本；列表已发出或非本模块指令时返回 None。"""
+    matched = UNMUTE.fullmatch(text)
+    if group_id <= 0 and (text in (COMMAND, UNMUTE_ALL) or matched is not None):
+        return "群号无效"
+    if text == COMMAND:
+        return await list_mutes(bot, group_id, target)
+    if text == UNMUTE_ALL:
+        return await unmute_all(bot, group_id)
+    if matched is not None:
+        return await unmute_one(bot, group_id, int(matched[1]))
+    return None
+
+
 @matcher.handle()
 async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent):
         return
     if not (is_master(event.user_id) or await is_admin_or_owner(bot, event)):
         return
-    text = event.get_plaintext().strip()
-    if text == COMMAND:
-        result = await list_mutes(bot, event.group_id)
-        if result is not None:
-            await matcher.finish(result)
+    result = await _dispatch(bot, event.group_id, event.get_plaintext().strip())
+    if result is not None:
+        await matcher.finish(result)
+
+
+@matcher.handle()
+async def _(bot: Bot, event: PrivateMessageEvent):
+    remote = parse_remote(event)
+    if remote is None:
         return
-    if text == UNMUTE_ALL:
-        await matcher.finish(await unmute_all(bot, event.group_id))
-    matched = UNMUTE.fullmatch(text)
-    if matched is None:
-        return
-    await matcher.finish(await unmute_one(bot, event.group_id, int(matched[1])))
+    group_id, text = remote
+    result = await _dispatch(bot, group_id, text, event.user_id)
+    if result is not None:
+        await matcher.finish(result)

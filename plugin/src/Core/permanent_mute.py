@@ -1,4 +1,4 @@
-"""永久禁言：主人回复群消息发送「永久禁言」，或私聊发送「在群<群号>禁言<QQ>」，
+"""永久禁言：主人回复群消息发送「永久禁言」，或私聊发送「在群<群号>禁言<QQ>」/「在群<群号>永久禁言<QQ>」，
 禁言该人 30 天并后台撤回其在目标群的全部消息。
 
 设置记录存在 data/permanent_mute.db；每 20 天自动再禁言 30 天，失败、重启或 Bot
@@ -28,6 +28,7 @@ from nonebot.log import logger
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.mute_state import fetch_members, parse_members
 from plugin.src.Core.ops import ops
+from plugin.src.Core.remote import parse_remote
 from plugin.src.Core.workers import run_bounded
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -40,7 +41,7 @@ MUTE = 30 * 24 * 3600  # 每次禁言 30 天
 RENEW = 20 * 24 * 3600  # 每隔 20 天续期
 TICK = 3600  # 秒：没有 Bot 重连时，后台最多隔多久检查一次到期记录
 COMMAND = "永久禁言"
-PRIVATE_COMMAND = re.compile(r"在群\s*(\d+)\s*禁言\s*(\d+)")
+PRIVATE_COMMAND = re.compile(rf"(?:{COMMAND}|禁言)\s*(\d+)")
 
 matcher = on_message()
 notice_matcher = on_notice()
@@ -243,9 +244,8 @@ async def _stop():
 async def _(bot: Bot, event: MessageEvent):
     if not is_master(event.user_id):
         return
-    text = event.get_plaintext().strip()
     if isinstance(event, GroupMessageEvent):
-        if text != COMMAND:
+        if event.get_plaintext().strip() != COMMAND:
             return
         reply = event.reply
         if reply is None:
@@ -254,10 +254,14 @@ async def _(bot: Bot, event: MessageEvent):
         group_id = event.group_id
         target = reply.sender.user_id or 0
     elif isinstance(event, PrivateMessageEvent):
-        matched = PRIVATE_COMMAND.fullmatch(text)
+        remote = parse_remote(event)
+        if remote is None:
+            return
+        group_id, rest = remote
+        matched = PRIVATE_COMMAND.fullmatch(rest)
         if matched is None:
             return
-        group_id, target = int(matched[1]), int(matched[2])
+        target = int(matched[1])
     else:
         return
     if group_id <= 0:

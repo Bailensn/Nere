@@ -1,6 +1,7 @@
 """群文件检测：命中 Forbidden.json 的群文件会被删除（撤回），并按次数阶梯禁言/踢黑。
 
-每 10 分钟还会扫描全部群的群文件，删除违规文件（只删除，不处罚）；主人在群内发送「群文件巡查」可立即扫描本群。
+每 10 分钟还会扫描全部群的群文件，删除违规文件（只删除，不处罚）；主人在群内发送「群文件巡查」可立即扫描本群，
+私聊发送「在群<群号>群文件巡查」可扫描指定群。
 除巡查回执外不发送任何消息，只写 log/ 下的日志；违规次数持久化在 data/file_counter.db。
 """
 
@@ -17,12 +18,15 @@ from nonebot.adapters.onebot.v11 import (
     Bot,
     GroupMessageEvent,
     GroupUploadNoticeEvent,
+    MessageEvent,
+    PrivateMessageEvent,
 )
 from nonebot.log import logger
 
 from plugin.src.Core.forward import iter_forward
 from plugin.src.Core.guard import is_exempt, is_master
 from plugin.src.Core.ops import ops
+from plugin.src.Core.remote import parse_remote
 from plugin.src.Core.workers import run_bounded
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -322,12 +326,23 @@ async def scan_groups() -> int:
 
 
 @patrol_matcher.handle()
-async def _(bot: Bot, event: GroupMessageEvent):
-    if not isinstance(event, GroupMessageEvent) or event.user_id == event.self_id:
+async def _(bot: Bot, event: MessageEvent):
+    if not is_master(event.user_id):
         return
-    if not is_master(event.user_id) or event.get_plaintext().strip() != PATROL:
+    if isinstance(event, GroupMessageEvent):
+        if event.get_plaintext().strip() != PATROL:
+            return
+        group_id = event.group_id
+    elif isinstance(event, PrivateMessageEvent):
+        remote = parse_remote(event)
+        if remote is None or remote[1] != PATROL:
+            return
+        group_id = remote[0]
+        if group_id <= 0:
+            await patrol_matcher.finish("群号无效")
+    else:
         return
-    n = await scan_group(bot, event.group_id)
+    n = await scan_group(bot, group_id)
     await patrol_matcher.finish(f"巡查完成，共删除{n}个文件")
 
 

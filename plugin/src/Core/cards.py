@@ -1,4 +1,4 @@
-"""主人发送「查名片」并回复消息时，把发送者的名片发出去。
+"""主人发送「查名片」并回复消息时，把发送者的名片发出去；私聊可发送「在群<群号>查名片」。
 
 普通消息和合并转发节点都用推荐联系人卡片；QQ 不可靠时按昵称从本群成员里补，
 补不到才退回「昵称 + QQ 未知」的文本。同一个人只发一次名片，
@@ -12,11 +12,18 @@ import zipfile
 from pathlib import Path
 
 from nonebot import on_message
-from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageSegment
+from nonebot.adapters.onebot.v11 import (
+    Bot,
+    GroupMessageEvent,
+    MessageEvent,
+    MessageSegment,
+    PrivateMessageEvent,
+)
 from nonebot.log import logger
 
 from plugin.src.Core.forward import normalize
 from plugin.src.Core.guard import is_master
+from plugin.src.Core.remote import parse_remote
 from plugin.src.Core.workers import run_bounded
 
 COMMAND = "查名片"
@@ -276,9 +283,9 @@ def _save_debug(message_id: int, nodes: list, meta: dict) -> Path:
     return path
 
 
-async def _debug(bot: Bot, event: GroupMessageEvent) -> None:
+async def _debug(bot: Bot, event: MessageEvent) -> None:
     """把回复的合并转发原始数据私聊给主人：短的发 json，长的按节点分组打包成 zip。"""
-    reply = event.reply
+    reply = getattr(event, "reply", None)
     if reply is None:
         await matcher.finish("请回复要查的消息")
     seg = next((item for item in reply.message if item.type == "forward"), None)
@@ -313,6 +320,28 @@ async def _debug(bot: Bot, event: GroupMessageEvent) -> None:
         await matcher.finish("文件发送失败")
 
 
+async def _cards(bot: Bot, event: MessageEvent, group_id: int, private: bool) -> None:
+    reply = getattr(event, "reply", None)
+    if reply is None:
+        await matcher.finish("请回复要查的消息")
+    forwards = [seg for seg in reply.message if seg.type == "forward"]
+    if not forwards:
+        qq = _int(reply.sender.user_id)
+        if qq <= 0:
+            await matcher.finish("查不到发送者")
+        if private:
+            await bot.send_group_msg(group_id=group_id, message=MessageSegment.contact_user(qq))
+            return
+        await matcher.finish(MessageSegment.contact_user(qq))
+    sender = _int(reply.sender.user_id)
+    names = await _name_map(bot, group_id)
+    for seg in forwards:
+        sent, _ = await _rebuild(bot, group_id, seg.data, 0, frozenset(), names, sender)
+        if sent:
+            return
+    await matcher.finish("没有查到可发送的名片")
+
+
 @matcher.handle()
 async def _(bot: Bot, event: GroupMessageEvent):
     if not isinstance(event, GroupMessageEvent) or not is_master(event.user_id):
@@ -321,23 +350,21 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if text == DEBUG:
         await _debug(bot, event)
         return
-    if text != COMMAND:
+    if text == COMMAND:
+        await _cards(bot, event, event.group_id, False)
+
+
+@matcher.handle()
+async def _(bot: Bot, event: PrivateMessageEvent):
+    remote = parse_remote(event)
+    if remote is None:
         return
-    reply = event.reply
-    if reply is None:
-        await matcher.finish("请回复要查的消息")
-    forwards = [seg for seg in reply.message if seg.type == "forward"]
-    if not forwards:
-        qq = _int(reply.sender.user_id)
-        if qq <= 0:
-            await matcher.finish("查不到发送者")
-        await matcher.finish(MessageSegment.contact_user(qq))
-    sender = _int(reply.sender.user_id)
-    names = await _name_map(bot, event.group_id)
-    for seg in forwards:
-        sent, _ = await _rebuild(
-            bot, event.group_id, seg.data, 0, frozenset(), names, sender
-        )
-        if sent:
-            return
-    await matcher.finish("没有查到可发送的名片")
+    group_id, text = remote
+    if text not in (COMMAND, DEBUG):
+        return
+    if group_id <= 0:
+        await matcher.finish("群号无效")
+    if text == DEBUG:
+        await _debug(bot, event)
+        return
+    await _cards(bot, event, group_id, True)
