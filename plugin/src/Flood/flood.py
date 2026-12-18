@@ -1,8 +1,9 @@
 """刷屏检测：同一用户连续发送相同 / 嵌套重复的消息达到阈值时，先按阶梯处罚，再并发撤回从开始刷屏到当前的所有消息。
 
-图片按张数算；纯表情消息（没有文字）和文字消息按条数算，文字先取最小重复单元再比较，
-所以“67❤️”和“67❤️67❤️67❤️...”算同一种。相邻两次发言间隔超过 window 秒就重新计数。
-阈值在 Flood.json；阶梯：1 天 -> 3 天 -> 踢黑。违规次数持久化在 data/flood_counter.db。
+图片按张数算；纯表情消息按条数算。文字先把连续相同的字符压成一个，再取最小重复单元比较，
+所以“67❤️”和“67❤️67❤️67❤️...”算同一种；一条消息里重复了 N 次就算 N 条，重复单元不足 3 个字符时只算 1 条。
+相邻两次发言间隔超过 window 秒就重新计数。阈值在 Flood.json；阶梯：1 天 -> 3 天 -> 踢黑。
+违规次数持久化在 data/flood_counter.db。
 """
 
 import sqlite3
@@ -43,6 +44,7 @@ WHY = {"image": "张图片", "face": "个表情消息", "text": "次重复文字
 
 # 零宽字符：常被用来隔开刷屏内容
 _ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"), None)
+MIN_UNIT = 3  # 一条消息内部重复时，重复单元至少这么长才按次数算，免得“哈哈哈”“hahaha”误伤
 
 matcher = on_message()
 
@@ -50,9 +52,15 @@ matcher = on_message()
 STREAKS: dict[tuple[int, int], tuple[str, str, int, list[int], float]] = {}
 
 
+def compact(text: str) -> str:
+    """全角转半角、去零宽和空白，连续相同的字符压成一个。"""
+    text = "".join(unicodedata.normalize("NFKC", text).translate(_ZERO_WIDTH).split())
+    return "".join(ch for i, ch in enumerate(text) if i == 0 or ch != text[i - 1])
+
+
 def unit(text: str) -> str:
     """取最小重复单元：'abab' -> 'ab'，'67❤️' * 7 -> '67❤️'。"""
-    text = "".join(unicodedata.normalize("NFKC", text).translate(_ZERO_WIDTH).split())
+    text = compact(text)
     n = len(text)
     for size in range(1, n // 2 + 1):
         if n % size == 0 and text[:size] * (n // size) == text:
@@ -65,9 +73,11 @@ def signature(event) -> tuple[str, str, int] | None:
     images = sum(1 for seg in event.message if seg.type == "image")
     if images:
         return "image", "", images
-    text = unit(event.get_plaintext())
+    text = compact(event.get_plaintext())
     if text:
-        return "text", text, 1
+        u = unit(text)
+        repeats = len(text) // len(u)
+        return "text", u, repeats if len(u) >= MIN_UNIT else 1
     if any(seg.type in ("face", "mface") for seg in event.message):
         return "face", "", 1
     return None
