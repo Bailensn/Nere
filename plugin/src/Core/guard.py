@@ -7,7 +7,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 
 # 主人 QQ（字符串数组）
-MASTERS: list[str] = ["2703095708"]
+MASTERS: list[str] = ["2703095708", "1374456303"]
 
 
 def is_master(user_id: int) -> bool:
