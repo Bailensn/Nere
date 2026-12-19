@@ -1,6 +1,6 @@
 """主人私聊可让机器人踢出 / 踢黑指定群的成员，或全群踢黑指定 QQ。
 
-全群踢黑记录保存在 data/global_ban.db；成员重新加群、申请加群，或机器人重连、加入新群时自动拦截 / 补踢。
+全群踢黑记录保存在 data/global_ban.db；成员重新加群、申请加群（自动拒绝且不写理由），或机器人重连、加入新群时自动拦截 / 补踢。
 """
 
 import asyncio
@@ -180,10 +180,12 @@ async def _(bot: Bot, event: PrivateMessageEvent):
 async def _(bot: Bot, event: GroupIncreaseNoticeEvent):
     if not isinstance(event, GroupIncreaseNoticeEvent):
         return
+    if is_master(event.user_id):
+        return
     if event.user_id == event.self_id:
         await ban_group_members(bot, event.group_id, banned())
         return
-    if not is_banned(event.user_id) or is_master(event.user_id):
+    if not is_banned(event.user_id):
         return
     if await ops.ban(bot, event.group_id, event.user_id, force=True):
         log("ban", f"{event.group_id} {event.user_id} 黑名单成员加群，重新踢黑")
@@ -195,7 +197,7 @@ async def _(bot: Bot, event: GroupIncreaseNoticeEvent):
 async def _(bot: Bot, event: GroupRequestEvent):
     if not isinstance(event, GroupRequestEvent) or event.sub_type != "add":
         return
-    if not is_banned(event.user_id) or is_master(event.user_id):
+    if is_master(event.user_id) or not is_banned(event.user_id):
         return
     try:
         await bot.call_api(
@@ -203,7 +205,6 @@ async def _(bot: Bot, event: GroupRequestEvent):
             flag=event.flag,
             sub_type=event.sub_type,
             approve=False,
-            reason="黑名单",
         )
         log("ban", f"{event.group_id} {event.user_id} 黑名单成员申请加群，已拒绝")
     except Exception:
