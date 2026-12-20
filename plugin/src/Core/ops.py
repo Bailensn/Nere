@@ -90,33 +90,39 @@ class Ops:
             return False
         return True
 
-    async def kick(self, bot: Bot, group_id: int, user_id: int, *, force: bool = False) -> bool:
+    async def kick(
+        self, bot: Bot, group_id: int, user_id: int, *, force: bool = False, nickname: str = ""
+    ) -> bool:
         if not self._take(group_id, user_id, force):
             return False
         try:
             await bot.set_group_kick(group_id=group_id, user_id=user_id, reject_add_request=False)
         except Exception:
             return False
-        self.purge(bot, group_id, user_id, "踢出")
+        self.purge(bot, group_id, user_id, "踢出", nickname)
         return True
 
-    async def ban(self, bot: Bot, group_id: int, user_id: int, *, force: bool = False) -> bool:
+    async def ban(
+        self, bot: Bot, group_id: int, user_id: int, *, force: bool = False, nickname: str = ""
+    ) -> bool:
         if not self._take(group_id, user_id, force):
             return False
         try:
             await bot.set_group_kick(group_id=group_id, user_id=user_id, reject_add_request=True)
         except Exception:
             return False
-        self.purge(bot, group_id, user_id, "踢黑")
+        self.purge(bot, group_id, user_id, "踢黑", nickname)
         return True
 
-    def purge(self, bot: Bot, group_id: int, user_id: int, action: str):
+    def purge(self, bot: Bot, group_id: int, user_id: int, action: str, nickname: str = ""):
         """踢出 / 踢黑 / 永久禁言后在后台撤回这个人在目标群的历史消息，不阻塞事件处理。"""
-        task = asyncio.create_task(self._recall_sent(bot, group_id, user_id, action))
+        task = asyncio.create_task(self._recall_sent(bot, group_id, user_id, action, nickname))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _recall_sent(self, bot: Bot, group_id: int, user_id: int, action: str):
+    async def _recall_sent(
+        self, bot: Bot, group_id: int, user_id: int, action: str, nickname: str = ""
+    ):
         """只从目标群的最新消息往前遍历，撤回该人发过的消息。"""
         recalled = pages = 0
         capped = False
@@ -159,9 +165,21 @@ class Ops:
                 capped = True
         except Exception as e:
             logger.exception(f"遍历撤回 {group_id} {user_id} 的消息失败")
-            log("recall", f"{group_id} {user_id} 遍历撤回失败：{e}")
+            log(
+                "recall",
+                f"{group_id} {user_id} 遍历撤回失败：{e}",
+                nickname=nickname,
+                action="撤回历史消息",
+                reason=f"{action}后自动清理失败：{e}",
+            )
         extra = "，已达翻页上限" if capped else ""
-        log("recall", f"{group_id} {user_id} {action}后遍历撤回 {recalled} 条（翻 {pages} 页{extra}）")
+        log(
+            "recall",
+            f"{group_id} {user_id} {action}后遍历撤回 {recalled} 条（翻 {pages} 页{extra}）",
+            nickname=nickname,
+            action="撤回历史消息",
+            reason=f"{action}后自动清理，已撤回 {recalled} 条（翻 {pages} 页{extra}）",
+        )
 
 
 ops = Ops()

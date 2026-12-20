@@ -22,6 +22,7 @@ from nonebot.log import logger
 
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.mute_state import fetch_members
+from plugin.src.Core.names import fetch_name, member_name
 from plugin.src.Core.ops import log, ops, to_int
 from plugin.src.Core.workers import run_bounded
 
@@ -93,7 +94,10 @@ async def ban_group_members(bot: Bot, group_id: int, targets: set[int]) -> int:
     members = await fetch_members(bot, group_id)
     if not members:
         return 0
-    ids = {to_int(member.get("user_id")) for member in members}
+    names = {
+        to_int(member.get("user_id")): member_name(member) for member in members
+    }
+    ids = set(names)
     present = sorted(
         qq
         for qq in ids & targets
@@ -101,10 +105,23 @@ async def ban_group_members(bot: Bot, group_id: int, targets: set[int]) -> int:
     )
 
     async def ban_one(qq: int) -> int:
-        if await ops.ban(bot, group_id, qq, force=True):
-            log("ban", f"{group_id} {qq} 黑名单自动补踢")
+        nickname = names.get(qq, "")
+        if await ops.ban(bot, group_id, qq, force=True, nickname=nickname):
+            log(
+                "ban",
+                f"{group_id} {qq} 黑名单自动补踢",
+                nickname=nickname,
+                action="踢黑",
+                reason="全局黑名单自动补踢",
+            )
             return 1
-        log("ban", f"{group_id} {qq} 黑名单自动补踢失败")
+        log(
+            "ban",
+            f"{group_id} {qq} 黑名单自动补踢失败",
+            nickname=nickname,
+            action="踢黑",
+            reason="全局黑名单自动补踢失败",
+        )
         return 0
 
     return sum(await run_bounded(present, ban_one))
@@ -137,11 +154,18 @@ async def _(bot: Bot, event: PrivateMessageEvent):
         jobs = await group_jobs()
         if not jobs:
             await matcher.finish(f"已记录全群踢黑 QQ {target}，机器人当前不在任何群")
+        nickname = await fetch_name(jobs[0][0], jobs[0][1], target)
 
         async def ban_group(job) -> bool:
             bot, group_id = job
-            if await ops.ban(bot, group_id, target, force=True):
-                log("ban", f"{group_id} {target} 主人全群踢黑")
+            if await ops.ban(bot, group_id, target, force=True, nickname=nickname):
+                log(
+                    "ban",
+                    f"{group_id} {target} 主人全群踢黑",
+                    nickname=nickname,
+                    action="全群踢黑",
+                    reason="主人手动",
+                )
                 return True
             return False
 
@@ -164,12 +188,19 @@ async def _(bot: Bot, event: PrivateMessageEvent):
         await matcher.finish(f"不能{action}机器人自己")
     if is_master(target):
         await matcher.finish(f"不能{action}主人")
+    nickname = await fetch_name(bot, group_id, target)
     if action == "踢黑":
-        done = await ops.ban(bot, group_id, target, force=True)
+        done = await ops.ban(bot, group_id, target, force=True, nickname=nickname)
     else:
-        done = await ops.kick(bot, group_id, target, force=True)
+        done = await ops.kick(bot, group_id, target, force=True, nickname=nickname)
     if done:
-        log("ban" if action == "踢黑" else "kick", f"{group_id} {target} 主人手动{action}")
+        log(
+            "ban" if action == "踢黑" else "kick",
+            f"{group_id} {target} 主人手动{action}",
+            nickname=nickname,
+            action=action,
+            reason="主人手动",
+        )
         await matcher.finish(f"已{action} QQ {target}（群 {group_id}），正在撤回其消息")
     await matcher.finish(
         f"{action}失败：群 {group_id} QQ {target}，请确认机器人在群内且有管理员权限、目标在群中"
@@ -187,10 +218,23 @@ async def _(bot: Bot, event: GroupIncreaseNoticeEvent):
         return
     if not is_banned(event.user_id):
         return
-    if await ops.ban(bot, event.group_id, event.user_id, force=True):
-        log("ban", f"{event.group_id} {event.user_id} 黑名单成员加群，重新踢黑")
+    nickname = await fetch_name(bot, event.group_id, event.user_id)
+    if await ops.ban(bot, event.group_id, event.user_id, force=True, nickname=nickname):
+        log(
+            "ban",
+            f"{event.group_id} {event.user_id} 黑名单成员加群，重新踢黑",
+            nickname=nickname,
+            action="踢黑",
+            reason="黑名单成员重新加群",
+        )
     else:
-        log("ban", f"{event.group_id} {event.user_id} 黑名单成员加群，重新踢黑失败")
+        log(
+            "ban",
+            f"{event.group_id} {event.user_id} 黑名单成员加群，重新踢黑失败",
+            nickname=nickname,
+            action="踢黑",
+            reason="黑名单成员重新加群失败",
+        )
 
 
 @request_matcher.handle()
@@ -199,6 +243,7 @@ async def _(bot: Bot, event: GroupRequestEvent):
         return
     if is_master(event.user_id) or not is_banned(event.user_id):
         return
+    nickname = await fetch_name(bot, event.group_id, event.user_id)
     try:
         await bot.call_api(
             "set_group_add_request",
@@ -206,7 +251,13 @@ async def _(bot: Bot, event: GroupRequestEvent):
             sub_type=event.sub_type,
             approve=False,
         )
-        log("ban", f"{event.group_id} {event.user_id} 黑名单成员申请加群，已拒绝")
+        log(
+            "ban",
+            f"{event.group_id} {event.user_id} 黑名单成员申请加群，已拒绝",
+            nickname=nickname,
+            action="拒绝加群申请",
+            reason="全局黑名单",
+        )
     except Exception:
         logger.exception(f"拒绝 {event.group_id} {event.user_id} 加群失败")
 

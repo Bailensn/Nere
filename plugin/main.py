@@ -86,7 +86,7 @@ async def _send(batch: list[_Error]) -> None:
     path = await asyncio.to_thread(_write_zip, batch)
     bots = nonebot.get_bots()
     bot = bots.get(batch[0].bot_id) or next(iter(bots.values()), None)
-    lines = [f"【错误报告】{batch[0].time:%m-%d %H:%M:%S}（{len(batch)} 条）", ""]
+    lines = [f"【错误报告】{batch[0].time:%Y-%m-%d %H:%M}（{len(batch)} 条）", ""]
     for i, err in enumerate(batch[:MAX_LINES], 1):
         lines += [f"{i}. {err.where}", f"   {err.summary}", ""]
     if len(batch) > MAX_LINES:

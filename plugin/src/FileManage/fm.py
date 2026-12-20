@@ -22,9 +22,10 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.log import logger
 
-from plugin.src.Core.devlog import log
+from plugin.src.Core.devlog import duration, log
 from plugin.src.Core.forward import iter_forward
 from plugin.src.Core.guard import is_exempt, is_master
+from plugin.src.Core.names import event_name, fetch_name
 from plugin.src.Core.ops import ops
 from plugin.src.Core.remote import parse_remote
 from plugin.src.Core.workers import run_bounded
@@ -119,17 +120,29 @@ def reset(group_id: int, qq: int):
         db.execute(f"DELETE FROM group_{group_id} WHERE qq = ?", (qq,))
 
 
-async def punish(bot: Bot, group_id: int, user_id: int, why: str):
+async def punish(bot: Bot, group_id: int, user_id: int, why: str, nickname: str = ""):
     if not ops.available(group_id, user_id):
         return
     n = bump(group_id, user_id)
     step = STEPS[min(n, len(STEPS)) - 1]
     if step == "ban":
-        if await ops.ban(bot, group_id, user_id):
+        if await ops.ban(bot, group_id, user_id, nickname=nickname):
             reset(group_id, user_id)
-            log("ban", f"{group_id} {user_id} 第{n}次 踢黑（{why}），计数器已清空")
+            log(
+                "ban",
+                f"{group_id} {user_id} 第{n}次 踢黑（{why}），计数器已清空",
+                nickname=nickname,
+                action="踢黑",
+                reason=f"第{n}次违规：{why}，计数器已清空",
+            )
     elif await ops.mute(bot, group_id, user_id, step):
-        log("mute", f"{group_id} {user_id} 第{n}次 禁言{step}秒（{why}）")
+        log(
+            "mute",
+            f"{group_id} {user_id} 第{n}次 禁言{step}秒（{why}）",
+            nickname=nickname,
+            action=f"禁言{duration(step)}",
+            reason=f"第{n}次违规：{why}",
+        )
 
 
 @notice_matcher.handle()
@@ -142,13 +155,23 @@ async def _(bot: Bot, event: GroupUploadNoticeEvent):
     reason = detect(file.name, file.size)
     if not reason or await is_exempt(bot, event):
         return
+    name = event_name(event) or await fetch_name(bot, event.group_id, event.user_id)
     deleted = await ops.recall_file(bot, event.group_id, file.id, file.busid)
     log(
         "recall",
         f"{event.group_id} {event.user_id} 撤回群文件 “{file.name}”（{reason}）"
         + ("，已删除" if deleted else "，删除接口失败"),
+        nickname=name,
+        action="撤回群文件" + ("（已删除）" if deleted else "（删除失败）"),
+        reason=f"上传文件 “{file.name}”（{reason}）",
     )
-    await punish(bot, event.group_id, event.user_id, f"上传群文件 “{file.name}”（{reason}）")
+    await punish(
+        bot,
+        event.group_id,
+        event.user_id,
+        f"上传群文件 “{file.name}”（{reason}）",
+        name,
+    )
 
 
 def file_info(data: dict):
@@ -168,6 +191,7 @@ async def handle_file(bot: Bot, event: GroupMessageEvent, info, source: str) -> 
     reason = detect(name, size)
     if not reason:
         return False
+    nickname = event_name(event) or await fetch_name(bot, event.group_id, event.user_id)
     await ops.recall(bot, event.message_id)
     deleted = bool(file_id) and await ops.recall_file(
         bot, event.group_id, str(file_id), to_int(busid)
@@ -176,8 +200,14 @@ async def handle_file(bot: Bot, event: GroupMessageEvent, info, source: str) -> 
         "recall",
         f"{event.group_id} {event.user_id} 撤回{source} {event.message_id} “{name}”（{reason}）"
         + ("，已删除" if deleted else ""),
+        nickname=nickname,
+        action=f"撤回{source}"
+        + ("" if not file_id else ("（已删除）" if deleted else "（删除失败）")),
+        reason=f"“{name}”（{reason}）",
     )
-    await punish(bot, event.group_id, event.user_id, f"{source} “{name}”（{reason}）")
+    await punish(
+        bot, event.group_id, event.user_id, f"{source} “{name}”（{reason}）", nickname
+    )
     return True
 
 
@@ -276,11 +306,15 @@ async def scan_group(bot: Bot, group_id: int) -> int:
         reason = detect(name, size)
         if not reason:
             return 0
+        nickname = await fetch_name(bot, group_id, uploader)
         deleted = await ops.recall_file(bot, group_id, str(file_id), to_int(busid))
         log(
             "recall",
             f"{group_id} {uploader} 定期扫描撤回群文件 “{name}”（{reason}）"
             + ("，已删除" if deleted else "，删除接口失败"),
+            nickname=nickname,
+            action="撤回群文件" + ("（已删除）" if deleted else "（删除失败）"),
+            reason=f"定期扫描：“{name}”（{reason}）",
         )
         return int(deleted)
 

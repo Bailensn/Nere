@@ -24,9 +24,10 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.log import logger
 
-from plugin.src.Core.devlog import log
+from plugin.src.Core.devlog import duration, log
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.mute_state import fetch_members, parse_members
+from plugin.src.Core.names import fetch_name, sender_name
 from plugin.src.Core.ops import ops
 from plugin.src.Core.remote import parse_remote
 from plugin.src.Core.workers import run_bounded
@@ -113,13 +114,19 @@ def take_group(group_id: int) -> dict[int, int]:
     return {int(qq): int(last_at) for qq, last_at in rows}
 
 
-async def set_permanent(bot: Bot, group_id: int, qq: int) -> bool:
+async def set_permanent(bot: Bot, group_id: int, qq: int, nickname: str = "") -> bool:
     """禁言 30 天、记录续期时间并后台撤回该人消息；禁言失败返回 False。"""
     if not await ops.mute(bot, group_id, qq, MUTE, force=True):
         return False
-    ops.purge(bot, group_id, qq, "永久禁言")
+    ops.purge(bot, group_id, qq, "永久禁言", nickname)
     mark(group_id, qq, int(time.time()))
-    log("mute", f"{group_id} {qq} 设置永久禁言，禁言 {MUTE} 秒")
+    log(
+        "mute",
+        f"{group_id} {qq} 设置永久禁言，禁言 {MUTE} 秒",
+        nickname=nickname,
+        action=f"禁言{duration(MUTE)}",
+        reason="永久禁言，主人手动设置",
+    )
     return True
 
 
@@ -131,20 +138,45 @@ async def renew_due() -> int:
 
     async def renew(item) -> int:
         group_id, qq = item
+        nickname = await fetch_name(bots[0], group_id, qq)
         for bot in bots:
             if not await ops.mute(bot, group_id, qq, MUTE, force=True):
                 continue
             if qq not in permanent(group_id):
                 if await ops.unmute(bot, group_id, qq):
-                    log("mute", f"{group_id} {qq} 续期期间记录已解除，已恢复解禁")
+                    log(
+                        "mute",
+                        f"{group_id} {qq} 续期期间记录已解除，已恢复解禁",
+                        nickname=nickname,
+                        action="解禁",
+                        reason="永久禁言续期期间记录已解除，已恢复解禁",
+                    )
                 else:
-                    log("mute", f"{group_id} {qq} 续期期间记录已解除，补解禁失败")
+                    log(
+                        "mute",
+                        f"{group_id} {qq} 续期期间记录已解除，补解禁失败",
+                        nickname=nickname,
+                        action="解禁",
+                        reason="永久禁言续期期间记录已解除，补解禁失败",
+                    )
                 break
             mark(group_id, qq, int(time.time()))
-            log("mute", f"{group_id} {qq} 永久禁言续期，禁言 {MUTE} 秒")
+            log(
+                "mute",
+                f"{group_id} {qq} 永久禁言续期，禁言 {MUTE} 秒",
+                nickname=nickname,
+                action=f"禁言{duration(MUTE)}",
+                reason="永久禁言续期",
+            )
             return 1
         else:
-            log("mute", f"{group_id} {qq} 永久禁言续期失败")
+            log(
+                "mute",
+                f"{group_id} {qq} 永久禁言续期失败",
+                nickname=nickname,
+                action=f"禁言{duration(MUTE)}",
+                reason="永久禁言续期失败",
+            )
         return 0
 
     return sum(await run_bounded(due(int(time.time())), renew))
@@ -173,20 +205,45 @@ async def reconcile() -> int:
         names, active = parse_members(members, int(time.time()))
 
         async def fix(qq: int) -> int:
+            nickname = names.get(qq, "") or await fetch_name(bots[0], group_id, qq)
             for bot in bots:
                 if not await ops.mute(bot, group_id, qq, MUTE, force=True):
                     continue
                 if qq not in permanent(group_id):
                     if await ops.unmute(bot, group_id, qq):
-                        log("mute", f"{group_id} {qq} 对账重禁期间记录已解除，已恢复解禁")
+                        log(
+                            "mute",
+                            f"{group_id} {qq} 对账重禁期间记录已解除，已恢复解禁",
+                            nickname=nickname,
+                            action="解禁",
+                            reason="永久禁言对账重禁期间记录已解除，已恢复解禁",
+                        )
                     else:
-                        log("mute", f"{group_id} {qq} 对账重禁期间记录已解除，补解禁失败")
+                        log(
+                            "mute",
+                            f"{group_id} {qq} 对账重禁期间记录已解除，补解禁失败",
+                            nickname=nickname,
+                            action="解禁",
+                            reason="永久禁言对账重禁期间记录已解除，补解禁失败",
+                        )
                     break
                 mark(group_id, qq, int(time.time()))
-                log("mute", f"{group_id} {qq} 对账重新禁言 {MUTE} 秒")
+                log(
+                    "mute",
+                    f"{group_id} {qq} 对账重新禁言 {MUTE} 秒",
+                    nickname=nickname,
+                    action=f"禁言{duration(MUTE)}",
+                    reason="永久禁言对账补禁",
+                )
                 return 1
             else:
-                log("mute", f"{group_id} {qq} 对账重新禁言失败")
+                log(
+                    "mute",
+                    f"{group_id} {qq} 对账重新禁言失败",
+                    nickname=nickname,
+                    action=f"禁言{duration(MUTE)}",
+                    reason="永久禁言对账补禁失败",
+                )
             return 0
 
         missing = [qq for qq in sorted(kept - set(active)) if qq in names]
@@ -238,6 +295,7 @@ async def _stop():
 async def _(bot: Bot, event: MessageEvent):
     if not is_master(event.user_id):
         return
+    nickname = ""
     if isinstance(event, GroupMessageEvent):
         if event.get_plaintext().strip() != COMMAND:
             return
@@ -247,6 +305,7 @@ async def _(bot: Bot, event: MessageEvent):
             return
         group_id = event.group_id
         target = reply.sender.user_id or 0
+        nickname = sender_name(reply.sender)
     elif isinstance(event, PrivateMessageEvent):
         remote = parse_remote(event)
         if remote is None:
@@ -266,7 +325,8 @@ async def _(bot: Bot, event: MessageEvent):
         await matcher.finish("不能永久禁言机器人自己")
     if is_master(target):
         await matcher.finish("不能永久禁言主人")
-    if await set_permanent(bot, group_id, target):
+    nickname = nickname or await fetch_name(bot, group_id, target)
+    if await set_permanent(bot, group_id, target, nickname):
         await matcher.finish(f"已永久禁言 QQ {target}（群 {group_id}），正在撤回其消息")
     await matcher.finish(
         f"永久禁言失败：群 {group_id} QQ {target}，请确认机器人在群内且有管理员权限、目标在群中"
@@ -279,26 +339,39 @@ async def _(bot: Bot, event: GroupBanNoticeEvent):
         return
     if event.operator_id == event.self_id or event.user_id not in permanent(event.group_id):
         return
+    nickname = await fetch_name(bot, event.group_id, event.user_id)
     if await ops.mute(bot, event.group_id, event.user_id, MUTE, force=True):
         if event.user_id not in permanent(event.group_id):
             if await ops.unmute(bot, event.group_id, event.user_id):
                 log(
                     "mute",
                     f"{event.group_id} {event.user_id} 手动解禁重禁期间记录已解除，已恢复解禁",
+                    nickname=nickname,
+                    action="解禁",
+                    reason="手动解禁重禁期间记录已解除，已恢复解禁",
                 )
             else:
                 log(
                     "mute",
                     f"{event.group_id} {event.user_id} 手动解禁重禁期间记录已解除，补解禁失败",
+                    nickname=nickname,
+                    action="解禁",
+                    reason="手动解禁重禁期间记录已解除，补解禁失败",
                 )
             return
         mark(event.group_id, event.user_id, int(time.time()))
         log(
             "mute",
             f"{event.group_id} {event.user_id} 被 {event.operator_id} 手动解禁，重新禁言 {MUTE} 秒",
+            nickname=nickname,
+            action=f"禁言{duration(MUTE)}",
+            reason=f"被 {event.operator_id} 手动解禁后重新禁言",
         )
     else:
         log(
             "mute",
             f"{event.group_id} {event.user_id} 被 {event.operator_id} 手动解禁，重新禁言失败",
+            nickname=nickname,
+            action=f"禁言{duration(MUTE)}",
+            reason=f"被 {event.operator_id} 手动解禁后重新禁言失败",
         )

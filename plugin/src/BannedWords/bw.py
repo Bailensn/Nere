@@ -6,9 +6,10 @@ from pathlib import Path
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
-from plugin.src.Core.devlog import log
+from plugin.src.Core.devlog import duration, log
 from plugin.src.Core.forward import iter_forward
 from plugin.src.Core.guard import is_exempt
+from plugin.src.Core.names import event_name, fetch_name
 from plugin.src.Core.ops import ops
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -97,18 +98,44 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if not words:
         return
     word = words[0]
+    name = event_name(event) or await fetch_name(bot, event.group_id, event.user_id)
     if await ops.recall(bot, event.message_id):
-        log("recall", f"{event.group_id} {event.user_id} 撤回 {event.message_id} “{word}”")
+        log(
+            "recall",
+            f"{event.group_id} {event.user_id} 撤回 {event.message_id} “{word}”",
+            nickname=name,
+            action="撤回消息",
+            reason=f"命中违禁词“{word}”",
+        )
     if not ops.available(event.group_id, event.user_id):
         return
     n = bump(event.group_id, event.user_id)
     step = RULES[word][min(n, len(RULES[word])) - 1]
+    reason = f"第{n}次命中违禁词“{word}”"
     if step == "kick":
-        if await ops.kick(bot, event.group_id, event.user_id):
-            log("kick", f"{event.group_id} {event.user_id} 第{n}次 踢出")
+        if await ops.kick(bot, event.group_id, event.user_id, nickname=name):
+            log(
+                "kick",
+                f"{event.group_id} {event.user_id} 第{n}次 踢出",
+                nickname=name,
+                action="踢出",
+                reason=reason,
+            )
     elif step == "ban":
-        if await ops.ban(bot, event.group_id, event.user_id):
+        if await ops.ban(bot, event.group_id, event.user_id, nickname=name):
             reset(event.group_id, event.user_id)
-            log("ban", f"{event.group_id} {event.user_id} 第{n}次 踢黑，计数器已清空")
+            log(
+                "ban",
+                f"{event.group_id} {event.user_id} 第{n}次 踢黑，计数器已清空",
+                nickname=name,
+                action="踢黑",
+                reason=f"{reason}，计数器已清空",
+            )
     elif await ops.mute(bot, event.group_id, event.user_id, step):
-        log("mute", f"{event.group_id} {event.user_id} 第{n}次 禁言{step}秒")
+        log(
+            "mute",
+            f"{event.group_id} {event.user_id} 第{n}次 禁言{step}秒",
+            nickname=name,
+            action=f"禁言{duration(step)}",
+            reason=reason,
+        )

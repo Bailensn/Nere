@@ -19,6 +19,7 @@ from nonebot.adapters.onebot.v11 import (
 from plugin.src.Core.forward import send_forward
 from plugin.src.Core.guard import is_admin_or_owner, is_master
 from plugin.src.Core.mute_state import fetch_members, parse_members
+from plugin.src.Core.names import fetch_name
 from plugin.src.Core.ops import log, ops
 from plugin.src.Core.permanent_mute import mark, permanent, take, take_group
 from plugin.src.Core.remote import parse_remote
@@ -68,6 +69,10 @@ async def list_mutes(bot: Bot, group_id: int, target: int | None = None) -> str 
     return None
 
 
+async def _name(bot: Bot, group_id: int, qq: int, names: dict[int, str]) -> str:
+    return names.get(qq, "") or await fetch_name(bot, group_id, qq)
+
+
 async def unmute_one(bot: Bot, group_id: int, qq: int) -> str:
     if qq <= 0:
         return "QQ 无效"
@@ -78,17 +83,36 @@ async def unmute_one(bot: Bot, group_id: int, qq: int) -> str:
     saved = take(group_id, qq)
     if qq not in active and saved is None:
         return f"QQ {qq} 当前未被禁言"
+    name = await _name(bot, group_id, qq, names)
     if qq not in names:
         await ops.unmute(bot, group_id, qq)  # 成员列表可能不全：尽力解禁，失败也不报错
-        log("mute", f"{group_id} {qq} 解除永久禁言（当前未禁言）")
+        log(
+            "mute",
+            f"{group_id} {qq} 解除永久禁言（当前未禁言）",
+            nickname=name,
+            action="解除永久禁言",
+            reason="当前未禁言",
+        )
         return f"已解除 QQ {qq} 的永久禁言（当前未被禁言）"
     if not await ops.unmute(bot, group_id, qq):
         if saved is not None:
             mark(group_id, qq, saved)
-        log("mute", f"{group_id} {qq} 解禁失败")
+        log(
+            "mute",
+            f"{group_id} {qq} 解禁失败",
+            nickname=name,
+            action="解禁",
+            reason="手动解禁失败",
+        )
         return f"解禁失败：QQ {qq}，请确认机器人在群内且有管理员权限"
     suffix = "，并取消永久禁言" if saved is not None else ""
-    log("mute", f"{group_id} {qq} 解禁{suffix}")
+    log(
+        "mute",
+        f"{group_id} {qq} 解禁{suffix}",
+        nickname=name,
+        action="解禁",
+        reason="手动解禁" + suffix,
+    )
     return f"已解禁 QQ {qq}{suffix}"
 
 
@@ -103,17 +127,36 @@ async def unmute_all(bot: Bot, group_id: int) -> str:
         return "本群当前没有禁言"
 
     async def unmute(qq: int) -> bool:
+        name = await _name(bot, group_id, qq, names)
         if qq in names:
             if await ops.unmute(bot, group_id, qq):
                 suffix = "，取消永久禁言" if qq in saved else ""
-                log("mute", f"{group_id} {qq} 解禁{suffix}")
+                log(
+                    "mute",
+                    f"{group_id} {qq} 解禁{suffix}",
+                    nickname=name,
+                    action="解禁",
+                    reason="手动解禁" + suffix,
+                )
                 return True
             if qq in saved:
                 mark(group_id, qq, saved[qq])
-            log("mute", f"{group_id} {qq} 解禁失败")
+            log(
+                "mute",
+                f"{group_id} {qq} 解禁失败",
+                nickname=name,
+                action="解禁",
+                reason="手动解禁失败",
+            )
             return False
         await ops.unmute(bot, group_id, qq)  # 成员列表可能不全：尽力解禁
-        log("mute", f"{group_id} {qq} 解除永久禁言（当前未禁言）")
+        log(
+            "mute",
+            f"{group_id} {qq} 解除永久禁言（当前未禁言）",
+            nickname=name,
+            action="解除永久禁言",
+            reason="当前未禁言",
+        )
         return True
 
     results = await run_bounded(targets, unmute)

@@ -24,9 +24,10 @@ from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 from nonebot.log import logger
 
-from plugin.src.Core.devlog import log
+from plugin.src.Core.devlog import duration, log
 from plugin.src.Core.forward import iter_forward, normalize
 from plugin.src.Core.guard import is_exempt
+from plugin.src.Core.names import event_name, fetch_name
 from plugin.src.Core.ops import ops
 from plugin.src.Core.workers import run_bounded
 
@@ -281,17 +282,29 @@ def reset(group_id: int, qq: int):
         db.execute(f"DELETE FROM group_{group_id} WHERE qq = ?", (qq,))
 
 
-async def punish(bot: Bot, group_id: int, user_id: int, why: str):
+async def punish(bot: Bot, group_id: int, user_id: int, why: str, nickname: str = ""):
     if not ops.available(group_id, user_id):
         return
     n = bump(group_id, user_id)
     step = STEPS[min(n, len(STEPS)) - 1]
     if step == "ban":
-        if await ops.ban(bot, group_id, user_id):
+        if await ops.ban(bot, group_id, user_id, nickname=nickname):
             reset(group_id, user_id)
-            log("ban", f"{group_id} {user_id} 第{n}次 踢黑（{why}），计数器已清空")
+            log(
+                "ban",
+                f"{group_id} {user_id} 第{n}次 踢黑（{why}），计数器已清空",
+                nickname=nickname,
+                action="踢黑",
+                reason=f"第{n}次违规：{why}，计数器已清空",
+            )
     elif await ops.mute(bot, group_id, user_id, step):
-        log("mute", f"{group_id} {user_id} 第{n}次 禁言{step}秒（{why}）")
+        log(
+            "mute",
+            f"{group_id} {user_id} 第{n}次 禁言{step}秒（{why}）",
+            nickname=nickname,
+            action=f"禁言{duration(step)}",
+            reason=f"第{n}次违规：{why}",
+        )
 
 
 @matcher.handle()
@@ -338,10 +351,14 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if hit is None:
         return
     kind, detail = hit
+    name = event_name(event) or await fetch_name(bot, event.group_id, event.user_id)
     recalled = await ops.recall(bot, event.message_id)
     log(
         "recall",
         f"{event.group_id} {event.user_id} 撤回 {event.message_id} {kind} “{short(detail)}”"
         + ("" if recalled else "，撤回失败"),
+        nickname=name,
+        action="撤回消息",
+        reason=f"命中{kind} “{short(detail)}”" + ("" if recalled else "，撤回失败"),
     )
-    await punish(bot, event.group_id, event.user_id, f"{kind} “{short(detail)}”")
+    await punish(bot, event.group_id, event.user_id, f"{kind} “{short(detail)}”", name)
