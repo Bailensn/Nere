@@ -288,7 +288,7 @@ async def punish(bot: Bot, group_id: int, user_id: int, why: str, nickname: str 
     n = bump(group_id, user_id)
     step = STEPS[min(n, len(STEPS)) - 1]
     if step == "ban":
-        if await ops.ban(bot, group_id, user_id, nickname=nickname):
+        if await ops.ban(bot, group_id, user_id):
             reset(group_id, user_id)
             log(
                 "ban",
@@ -359,8 +359,5 @@ async def _(bot: Bot, event: GroupMessageEvent):
         "recall",
         f"{event.group_id} {event.user_id} 撤回 {event.message_id} {kind} “{short(detail)}”"
         + ("" if recalled else "，撤回失败"),
-        nickname=name,
-        action="撤回消息",
-        reason=f"命中{kind} “{short(detail)}”" + ("" if recalled else "，撤回失败"),
     )
     await punish(bot, event.group_id, event.user_id, f"{kind} “{short(detail)}”", name)

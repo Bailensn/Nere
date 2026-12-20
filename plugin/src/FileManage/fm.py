@@ -126,7 +126,7 @@ async def punish(bot: Bot, group_id: int, user_id: int, why: str, nickname: str 
     n = bump(group_id, user_id)
     step = STEPS[min(n, len(STEPS)) - 1]
     if step == "ban":
-        if await ops.ban(bot, group_id, user_id, nickname=nickname):
+        if await ops.ban(bot, group_id, user_id):
             reset(group_id, user_id)
             log(
                 "ban",
@@ -163,9 +163,6 @@ async def _(bot: Bot, event: GroupUploadNoticeEvent):
         "recall",
         f"{event.group_id} {event.user_id} 撤回群文件 “{file.name}”（{reason}）"
         + ("，已删除" if deleted else "，删除接口失败"),
-        nickname=name,
-        action="撤回群文件" + ("（已删除）" if deleted else "（删除失败）"),
-        reason=f"上传文件 “{file.name}”（{reason}）",
     )
     await punish(
         bot,
@@ -202,10 +199,6 @@ async def handle_file(bot: Bot, event: GroupMessageEvent, info, source: str) -> 
         "recall",
         f"{event.group_id} {event.user_id} 撤回{source} {event.message_id} “{name}”（{reason}）"
         + ("，已删除" if deleted else ""),
-        nickname=nickname,
-        action=f"撤回{source}"
-        + ("" if not file_id else ("（已删除）" if deleted else "（删除失败）")),
-        reason=f"“{name}”（{reason}）",
     )
     await punish(
         bot, event.group_id, event.user_id, f"{source} “{name}”（{reason}）", nickname
@@ -308,15 +301,11 @@ async def scan_group(bot: Bot, group_id: int) -> int:
         reason = detect(name, size)
         if not reason:
             return 0
-        nickname = await fetch_name(bot, group_id, uploader)
         deleted = await ops.recall_file(bot, group_id, str(file_id), to_int(busid))
         log(
             "recall",
             f"{group_id} {uploader} 定期扫描撤回群文件 “{name}”（{reason}）"
             + ("，已删除" if deleted else "，删除接口失败"),
-            nickname=nickname,
-            action="撤回群文件" + ("（已删除）" if deleted else "（删除失败）"),
-            reason=f"定期扫描：“{name}”（{reason}）",
         )
         return int(deleted)
 

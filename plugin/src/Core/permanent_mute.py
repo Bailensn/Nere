@@ -118,7 +118,7 @@ async def set_permanent(bot: Bot, group_id: int, qq: int, nickname: str = "") ->
     """禁言 30 天、记录续期时间并后台撤回该人消息；禁言失败返回 False。"""
     if not await ops.mute(bot, group_id, qq, MUTE, force=True):
         return False
-    ops.purge(bot, group_id, qq, "永久禁言", nickname)
+    ops.purge(bot, group_id, qq, "永久禁言")
     mark(group_id, qq, int(time.time()))
     log(
         "mute",

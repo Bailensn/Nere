@@ -112,7 +112,7 @@ async def punish(
     n = bump(group_id, user_id)
     step = STEPS[min(n, len(STEPS)) - 1]
     if step == "ban":
-        if await ops.ban(bot, group_id, user_id, nickname=nickname):
+        if await ops.ban(bot, group_id, user_id):
             reset(group_id, user_id)
             log(
                 "ban",
@@ -161,10 +161,4 @@ async def _(bot: Bot, event: GroupMessageEvent):
     # 先处罚再撤回，限流挡住的处罚也照样清掉这一轮
     await punish(bot, event.group_id, event.user_id, reason, name)
     recalled = await ops.recall_many(bot, ids)
-    log(
-        "recall",
-        f"{event.group_id} {event.user_id} 撤回刷屏消息 {recalled}/{len(ids)} 条（{reason}）",
-        nickname=name,
-        action=f"撤回刷屏消息 {recalled}/{len(ids)} 条",
-        reason=reason,
-    )
+    log("recall", f"{event.group_id} {event.user_id} 撤回刷屏消息 {recalled}/{len(ids)} 条（{reason}）")

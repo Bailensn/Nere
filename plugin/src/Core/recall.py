@@ -14,7 +14,6 @@ from nonebot.adapters.onebot.v11 import (
 
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.mute_state import fetch_members
-from plugin.src.Core.names import event_name, fetch_name
 from plugin.src.Core.ops import log, ops, to_int
 from plugin.src.Core.remote import parse_remote
 from plugin.src.Core.workers import WORKERS
@@ -91,7 +90,6 @@ async def recall_messages(
             return "只能撤回等级更低的成员的消息"
 
     skip_id = event.message_id if isinstance(event, GroupMessageEvent) else 0
-    nickname = event_name(event) or await fetch_name(bot, group_id, event.user_id)
     recalled = failed = pages = 0
     capped = False
     seen: set[int] = set()
@@ -157,13 +155,7 @@ async def recall_messages(
         else:
             capped = recalled < count
     except Exception as e:
-        log(
-            "recall",
-            f"{group_id} {event.user_id} 批量撤回失败：{e}",
-            nickname=nickname,
-            action="批量撤回消息",
-            reason=f"主人手动，失败：{e}",
-        )
+        log("recall", f"{group_id} {event.user_id} 批量撤回失败：{e}")
         return f"撤回失败：获取群历史消息失败（已撤回 {recalled} 条）"
 
     log(
@@ -172,12 +164,6 @@ async def recall_messages(
         + (f"（指定 QQ {target}）" if target else "")
         + (f"（失败 {failed} 条）" if failed else "")
         + (f"（翻 {pages} 页）" if pages else ""),
-        nickname=nickname,
-        action=f"批量撤回消息 {recalled}/{count} 条",
-        reason="主人手动"
-        + (f"，指定 QQ {target}" if target else "")
-        + (f"，失败 {failed} 条" if failed else "")
-        + (f"，翻 {pages} 页" if pages else ""),
     )
     text = f"已撤回 {recalled} 条消息"
     if failed:
