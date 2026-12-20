@@ -119,7 +119,8 @@ async def punish(
                 f"{group_id} {user_id} 第{n}次 踢黑（{reason}），计数器已清空",
                 nickname=nickname,
                 action="踢黑",
-                reason=f"第{n}次违规：{reason}，计数器已清空",
+                reason=reason,
+                counter=0,
             )
     elif await ops.mute(bot, group_id, user_id, step):
         log(
@@ -127,7 +128,8 @@ async def punish(
             f"{group_id} {user_id} 第{n}次 禁言{step}秒（{reason}）",
             nickname=nickname,
             action=f"禁言{duration(step)}",
-            reason=f"第{n}次违规：{reason}",
+            reason=reason,
+            counter=n,
         )
 
 

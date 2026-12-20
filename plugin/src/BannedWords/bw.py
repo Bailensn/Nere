@@ -111,7 +111,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
         return
     n = bump(event.group_id, event.user_id)
     step = RULES[word][min(n, len(RULES[word])) - 1]
-    reason = f"第{n}次命中违禁词“{word}”"
+    reason = f"命中违禁词“{word}”"
     if step == "kick":
         if await ops.kick(bot, event.group_id, event.user_id, nickname=name):
             log(
@@ -120,6 +120,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
                 nickname=name,
                 action="踢出",
                 reason=reason,
+                counter=n,
             )
     elif step == "ban":
         if await ops.ban(bot, event.group_id, event.user_id, nickname=name):
@@ -129,7 +130,8 @@ async def _(bot: Bot, event: GroupMessageEvent):
                 f"{event.group_id} {event.user_id} 第{n}次 踢黑，计数器已清空",
                 nickname=name,
                 action="踢黑",
-                reason=f"{reason}，计数器已清空",
+                reason=reason,
+                counter=0,
             )
     elif await ops.mute(bot, event.group_id, event.user_id, step):
         log(
@@ -138,4 +140,5 @@ async def _(bot: Bot, event: GroupMessageEvent):
             nickname=name,
             action=f"禁言{duration(step)}",
             reason=reason,
+            counter=n,
         )
