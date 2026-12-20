@@ -107,7 +107,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
     step = RULES[word][min(n, len(RULES[word])) - 1]
     reason = f"命中违禁词“{word}”"
     if step == "kick":
-        if await ops.kick(bot, event.group_id, event.user_id):
+        if await ops.kick(bot, event.group_id, event.user_id, announce=True):
             log(
                 "kick",
                 f"{event.group_id} {event.user_id} 第{n}次 踢出",
@@ -117,7 +117,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
                 counter=n,
             )
     elif step == "ban":
-        if await ops.ban(bot, event.group_id, event.user_id):
+        if await ops.ban(bot, event.group_id, event.user_id, announce=True):
             reset(event.group_id, event.user_id)
             log(
                 "ban",

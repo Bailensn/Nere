@@ -112,7 +112,7 @@ async def punish(
     n = bump(group_id, user_id)
     step = STEPS[min(n, len(STEPS)) - 1]
     if step == "ban":
-        if await ops.ban(bot, group_id, user_id):
+        if await ops.ban(bot, group_id, user_id, announce=True):
             reset(group_id, user_id)
             log(
                 "ban",

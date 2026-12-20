@@ -106,7 +106,7 @@ async def ban_group_members(bot: Bot, group_id: int, targets: set[int]) -> int:
 
     async def ban_one(qq: int) -> int:
         nickname = names.get(qq, "")
-        if await ops.ban(bot, group_id, qq, force=True):
+        if await ops.ban(bot, group_id, qq, force=True, announce=True):
             log(
                 "ban",
                 f"{group_id} {qq} 黑名单自动补踢",
@@ -219,7 +219,7 @@ async def _(bot: Bot, event: GroupIncreaseNoticeEvent):
     if not is_banned(event.user_id):
         return
     nickname = await fetch_name(bot, event.group_id, event.user_id)
-    if await ops.ban(bot, event.group_id, event.user_id, force=True):
+    if await ops.ban(bot, event.group_id, event.user_id, force=True, announce=True):
         log(
             "ban",
             f"{event.group_id} {event.user_id} 黑名单成员加群，重新踢黑",
