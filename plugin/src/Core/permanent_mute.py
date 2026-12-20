@@ -11,7 +11,6 @@ import re
 import sqlite3
 import time
 from contextlib import suppress
-from datetime import datetime
 from pathlib import Path
 
 import nonebot
@@ -25,6 +24,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.log import logger
 
+from plugin.src.Core.devlog import log
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.mute_state import fetch_members, parse_members
 from plugin.src.Core.ops import ops
@@ -32,9 +32,8 @@ from plugin.src.Core.remote import parse_remote
 from plugin.src.Core.workers import run_bounded
 
 ROOT = Path(__file__).resolve().parents[3]
-DATA, LOG = ROOT / "data", ROOT / "log"
+DATA = ROOT / "data"
 DATA.mkdir(exist_ok=True)
-LOG.mkdir(exist_ok=True)
 DB = DATA / "permanent_mute.db"
 
 MUTE = 30 * 24 * 3600  # 每次禁言 30 天
@@ -47,11 +46,6 @@ matcher = on_message()
 notice_matcher = on_notice()
 _wake = asyncio.Event()
 _task: asyncio.Task | None = None
-
-
-def log(kind: str, text: str):
-    with (LOG / f"{kind}.log").open("a", encoding="utf-8") as f:
-        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}\n")
 
 
 def _connect() -> sqlite3.Connection:

@@ -18,22 +18,21 @@ import re
 import sqlite3
 import tempfile
 import unicodedata
-from datetime import datetime
 from pathlib import Path
 
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 from nonebot.log import logger
 
+from plugin.src.Core.devlog import log
 from plugin.src.Core.forward import iter_forward, normalize
 from plugin.src.Core.guard import is_exempt
 from plugin.src.Core.ops import ops
 from plugin.src.Core.workers import run_bounded
 
 ROOT = Path(__file__).resolve().parents[3]
-DATA, LOG = ROOT / "data", ROOT / "log"
+DATA = ROOT / "data"
 DATA.mkdir(exist_ok=True)
-LOG.mkdir(exist_ok=True)
 DB = DATA / "linkqr_counter.db"
 
 # 第 1 次禁言 1 小时，第 2 次禁言 1 天，第 3 次踢黑（踢出并拒绝再次加群）
@@ -280,11 +279,6 @@ def bump(group_id: int, qq: int) -> int:
 def reset(group_id: int, qq: int):
     with sqlite3.connect(DB) as db:
         db.execute(f"DELETE FROM group_{group_id} WHERE qq = ?", (qq,))
-
-
-def log(kind: str, text: str):
-    with (LOG / f"{kind}.log").open("a", encoding="utf-8") as f:
-        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}\n")
 
 
 async def punish(bot: Bot, group_id: int, user_id: int, why: str):

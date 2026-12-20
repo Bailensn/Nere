@@ -18,6 +18,7 @@ from plugin.src.FileManage import fm
 from plugin.src.Flood import flood
 from plugin.src.LinkQRs import lqs
 from plugin.src.Core import counters, export, kick, permanent_mute, mute_admin, recall
+from plugin.src.Core.dev import dev_group_id, notify_dev
 from plugin.src.Core.guard import MASTERS
 from plugin.src.Core.workers import run_bounded
 
@@ -83,20 +84,25 @@ def _write_zip(batch: list[_Error]) -> Path:
 
 async def _send(batch: list[_Error]) -> None:
     path = await asyncio.to_thread(_write_zip, batch)
-    if not MASTERS:
-        logger.warning(f"MASTERS 为空，错误报告只落盘：{path}")
-        return
     bots = nonebot.get_bots()
     bot = bots.get(batch[0].bot_id) or next(iter(bots.values()), None)
-    if bot is None:
-        logger.warning(f"没有在线 Bot，错误报告未发送：{path}")
-        return
-    lines = [f"[错误报告] {batch[0].time:%m-%d %H:%M}（{len(batch)} 条）"]
+    lines = [f"【错误报告】{batch[0].time:%m-%d %H:%M:%S}（{len(batch)} 条）"]
     for i, err in enumerate(batch[:MAX_LINES], 1):
-        lines.append(f"{i}. {err.where}: {err.summary}")
+        lines.append(f"{i}. {err.where}｜{err.summary}")
     if len(batch) > MAX_LINES:
         lines.append(f"…另有 {len(batch) - MAX_LINES} 条，见附件")
     text = "\n".join(lines)
+    target = dev_group_id()
+    if target:
+        if bot is not None and await notify_dev(text, bot=bot, file=path):
+            return
+        logger.warning(f"开发群 {target} 发送失败" + ("，改发主人私聊" if MASTERS else "，错误报告只落盘"))
+    if not MASTERS:
+        logger.warning(f"MASTERS 为空，错误报告只落盘：{path}")
+        return
+    if bot is None:
+        logger.warning(f"没有在线 Bot，错误报告未发送：{path}")
+        return
 
     async def one(master):
         try:
@@ -161,5 +167,5 @@ async def report_error(
         logger.exception("记录错误报告失败")
 
 
-if not MASTERS:
-    logger.warning("MASTERS 为空，错误报告只落盘 log/error_reports/")
+if not MASTERS and not dev_group_id():
+    logger.warning("MASTERS 为空且未配置开发群，错误报告只落盘 log/error_reports/")

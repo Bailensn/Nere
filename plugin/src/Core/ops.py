@@ -12,21 +12,12 @@
 
 import asyncio
 import time
-from datetime import datetime
-from pathlib import Path
 
 from nonebot.adapters.onebot.v11 import Bot
 from nonebot.log import logger
 
+from plugin.src.Core.devlog import log
 from plugin.src.Core.workers import WORKERS, run_bounded
-
-LOG = Path(__file__).resolve().parents[3] / "log"
-LOG.mkdir(exist_ok=True)
-
-
-def log(kind: str, text: str):
-    with (LOG / f"{kind}.log").open("a", encoding="utf-8") as f:
-        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}\n")
 
 
 def to_int(value) -> int:
