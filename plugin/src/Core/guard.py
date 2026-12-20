@@ -9,7 +9,7 @@ from nonebot.adapters.onebot.v11 import (
 # 主人 QQ（字符串数组）
 MASTERS: list[str] = ["2703095708", "1374456303"]
 # 开发群号（字符串，只能填一个；留空不发送）
-DEV_GROUP: str = ""
+DEV_GROUP: str = "1025391364"
 
 
 def is_master(user_id: int) -> bool:
