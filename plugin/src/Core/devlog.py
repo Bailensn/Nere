@@ -15,16 +15,16 @@ _recall_pending: list[tuple[datetime, str]] = []
 _recall_task: asyncio.Task | None = None
 
 
-def _body(text: str) -> str:
+def _stamp(when: datetime) -> str:
+    return f"{when:%m-%d %H:%M:%S}"
+
+
+def _details(text: str) -> str:
     group, _, rest = text.partition(" ")
     qq, _, body = rest.partition(" ")
     if group.isdigit() and qq.isdigit() and body:
-        return f"群 {group}｜QQ {qq}｜{body}"
+        return f"群 {group}\nQQ {qq}\n\n{body}"
     return text
-
-
-def _entry(when: datetime, text: str) -> str:
-    return f"{when:%m-%d %H:%M:%S}｜{_body(text)}"
 
 
 def log(kind: str, text: str):
@@ -43,7 +43,7 @@ def log(kind: str, text: str):
         if _recall_task is None or _recall_task.done() or _recall_task.get_loop() is not loop:
             _recall_task = loop.create_task(_flush_recall())
     else:
-        line = f"【{KINDS.get(kind, kind)}】{_entry(now, text)}"
+        line = f"【{KINDS.get(kind, kind)}】{_stamp(now)}\n\n{_details(text)}"
         loop.create_task(notify_dev(line))
 
 
@@ -53,9 +53,13 @@ async def _flush_recall():
     entries, _recall_pending[:] = _recall_pending[:], []
     try:
         if entries:
-            lines = [f"【{KINDS['recall']}】共 {len(entries)} 条"]
-            lines += [f"{i}. {_entry(when, text)}" for i, (when, text) in enumerate(entries, 1)]
-            await notify_dev("\n".join(lines))
+            blocks = []
+            for i, (when, text) in enumerate(entries, 1):
+                block = [f"{i}. {_stamp(when)}"]
+                block += [f"   {line}" if line else "" for line in _details(text).splitlines()]
+                blocks.append("\n".join(block))
+            head = f"【{KINDS['recall']}】共 {len(entries)} 条"
+            await notify_dev(f"{head}\n\n" + "\n\n".join(blocks))
     finally:
         _recall_task = None
         if _recall_pending:

@@ -86,12 +86,12 @@ async def _send(batch: list[_Error]) -> None:
     path = await asyncio.to_thread(_write_zip, batch)
     bots = nonebot.get_bots()
     bot = bots.get(batch[0].bot_id) or next(iter(bots.values()), None)
-    lines = [f"【错误报告】{batch[0].time:%m-%d %H:%M:%S}（{len(batch)} 条）"]
+    lines = [f"【错误报告】{batch[0].time:%m-%d %H:%M:%S}（{len(batch)} 条）", ""]
     for i, err in enumerate(batch[:MAX_LINES], 1):
-        lines.append(f"{i}. {err.where}｜{err.summary}")
+        lines += [f"{i}. {err.where}", f"   {err.summary}", ""]
     if len(batch) > MAX_LINES:
-        lines.append(f"…另有 {len(batch) - MAX_LINES} 条，见附件")
-    text = "\n".join(lines)
+        lines += [f"…另有 {len(batch) - MAX_LINES} 条，见附件", ""]
+    text = "\n".join(lines).rstrip()
     target = dev_group_id()
     if target:
         if bot is not None and await notify_dev(text, bot=bot, file=path):
