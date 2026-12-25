@@ -50,6 +50,20 @@ async def _bot_name(bot) -> str:
     return "Nere"
 
 
+async def _upload_group_file(bot, target: int, path: Path) -> bool:
+    try:
+        await bot.call_api(
+            "upload_group_file",
+            group_id=target,
+            file=str(path),
+            name=path.name,
+        )
+    except Exception as exc:
+        logger.warning(f"开发群 {target} 文件发送失败：{exc}")
+        return False
+    return True
+
+
 async def notify_dev(
     text: str, *, bot=None, file: Path | None = None, image: bytes | None = None
 ) -> bool:
@@ -72,15 +86,7 @@ async def notify_dev(
         logger.warning(f"开发群 {target} 通知发送失败：{exc}")
         return False
     if file is not None:
-        try:
-            await bot.call_api(
-                "upload_group_file",
-                group_id=target,
-                file=str(file),
-                name=file.name,
-            )
-        except Exception as exc:
-            logger.warning(f"开发群 {target} 文件发送失败：{exc}")
+        return await _upload_group_file(bot, target, file)
     return True
 
 
@@ -131,7 +137,7 @@ async def notify_dev_forward(parts: list[str | bytes | Path], *, bot=None) -> bo
 
 
 async def notify_dev_report(text: str, path: Path, *, bot=None) -> bool:
-    """错误报告（文本 + zip）放进合并转发；文件塞不进时先发自己私聊再引用，仍失败退回文本 + 群文件。"""
+    """错误报告（文本 + zip）放进合并转发；文件塞不进时文本进转发、zip 单独发群文件，不套内层。"""
     target = dev_group_id()
     if not target:
         return False
@@ -141,28 +147,6 @@ async def notify_dev_report(text: str, path: Path, *, bot=None) -> bool:
     name = await _bot_name(bot)
     if await _send_forward(bot, target, _nodes([text, path], bot, name)):
         return True
-    # 直接塞文件失败：先把 zip 发到机器人自己的私聊，再把这条记录引用进合并转发
-    ref = ""
-    try:
-        resp = await bot.send_private_forward_msg(
-            user_id=int(bot.self_id), messages=_nodes([path], bot, name)
-        )
-        if isinstance(resp, dict):
-            ref = str(resp.get("forward_id") or resp.get("res_id") or resp.get("message_id") or "")
-    except Exception as exc:
-        logger.warning(f"错误报告发到机器人私聊失败：{exc}")
-    if ref:
-        nodes = _nodes([text], bot, name)
-        nodes.append(
-            {
-                "type": "node",
-                "data": {
-                    "user_id": str(bot.self_id),
-                    "nickname": name,
-                    "content": [{"type": "forward", "data": {"id": ref}}],
-                },
-            }
-        )
-        if await _send_forward(bot, target, nodes):
-            return True
+    if await _send_forward(bot, target, _nodes([text], bot, name)):
+        return await _upload_group_file(bot, target, path)
     return await notify_dev(text, bot=bot, file=path)
