@@ -6,11 +6,12 @@
 TLD 后不能紧跟标识符字符，避免把 rel.plt 这类文本当成链接；像 main.py 这种
 “域名后缀恰好是文件扩展名”的写法也直接放过，避免误伤代码 / 文件名。
 
-二维码用 zxing-cpp 解码（Pillow 读图），图片文字用 RapidOCR（ONNX）识别后找链接，
-默认 5 秒超时（ocr.timeout）。图片超过 qr.max_bytes、单条消息超过 qr.max_images 张
-时跳过。群号按 numbers.min_digits ~ max_digits 位的数字串识别，位宽可在
-LinkQRs.json 里调整。全程不发送消息，只写 log/ 下的日志；违规次数持久化在
-data/linkqr_counter.db。惩罚阶梯与 FileManage/fm.py 一致：1 小时 -> 1 天 -> 踢黑。
+二维码用 zxing-cpp 解码（Pillow 读图），图片文字用 RapidOCR 跑 PP-OCRv6 medium 模型
+识别后找链接，默认 5 秒超时（ocr.timeout）。medium 模型首次使用时自动下载（约 133MB）。
+图片超过 qr.max_bytes、单条消息超过 qr.max_images 张时跳过。群号按
+numbers.min_digits ~ max_digits 位的数字串识别，位宽可在 LinkQRs.json 里调整。
+全程不发送消息，只写 log/ 下的日志；违规次数持久化在 data/linkqr_counter.db。
+惩罚阶梯与 FileManage/fm.py 一致：1 小时 -> 1 天 -> 踢黑。
 """
 
 import asyncio
@@ -83,8 +84,18 @@ if QR_ON and zxingcpp is None:
 _ocr_engine = None
 if OCR_ON:
     try:
-        from rapidocr import RapidOCR
-        _ocr_engine = RapidOCR(params={"Global.use_cls": False})
+        from rapidocr import LangDet, LangRec, ModelType, OCRVersion, RapidOCR
+
+        _ocr_engine = RapidOCR(
+            params={
+                "Det.lang_type": LangDet.CH,
+                "Det.model_type": ModelType.MEDIUM,
+                "Det.ocr_version": OCRVersion.PPOCRV6,
+                "Rec.lang_type": LangRec.CH,
+                "Rec.model_type": ModelType.MEDIUM,
+                "Rec.ocr_version": OCRVersion.PPOCRV6,
+            }
+        )
     except Exception as exc:
         logger.warning(f"LinkQRs: OCR 不可用（需要 rapidocr + onnxruntime），已跳过：{exc}")
         OCR_ON = False
