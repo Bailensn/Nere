@@ -18,7 +18,7 @@ from plugin.src.FileManage import fm
 from plugin.src.Flood import flood
 from plugin.src.LinkQRs import lqs
 from plugin.src.Core import counters, export, kick, permanent_mute, mute_admin, recall
-from plugin.src.Core.dev import dev_group_id, notify_dev
+from plugin.src.Core.dev import dev_group_id, notify_dev_report
 from plugin.src.Core.guard import MASTERS
 from plugin.src.Core.workers import run_bounded
 
@@ -94,7 +94,7 @@ async def _send(batch: list[_Error]) -> None:
     text = "\n".join(lines).rstrip()
     target = dev_group_id()
     if target:
-        if bot is not None and await notify_dev(text, bot=bot, file=path):
+        if bot is not None and await notify_dev_report(text, path, bot=bot):
             return
         logger.warning(f"开发群 {target} 发送失败" + ("，改发主人私聊" if MASTERS else "，错误报告只落盘"))
     if not MASTERS:
