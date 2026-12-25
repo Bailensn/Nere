@@ -58,21 +58,28 @@ def _bot_for(source):
 
 async def _send(line: str, source, bot):
     global _shot_warned
-    image = None
-    if source is not None and bot is not None:
-        try:
-            from plugin.src.Core import shot
+    if not await notify_dev(line, bot=bot):
+        return
+    if source is None or bot is None:
+        return
+    try:
+        from plugin.src.Core import shot
 
-            image = await asyncio.wait_for(shot.capture(bot, source), CAPTURE_TIMEOUT)
-        except Exception as exc:
-            if not _shot_warned:
-                _shot_warned = True
-                logger.warning(f"开发群日志截图生成失败：{exc}")
-        if image is None and not _shot_warned:
+        result = await asyncio.wait_for(shot.capture(bot, source), CAPTURE_TIMEOUT)
+    except Exception as exc:
+        if not _shot_warned:
+            _shot_warned = True
+            logger.warning(f"开发群日志截图生成失败：{exc}")
+        return
+    if not result:
+        if not _shot_warned:
             _shot_warned = True
             logger.warning("开发群日志截图不可用，已只发文本")
-    if not await notify_dev(line, bot=bot, image=image) and image:
-        await notify_dev(line, bot=bot)
+        return
+    image, originals = result
+    # 先发聊天记录截图，再按原顺序把原消息里的图片原图发出去
+    for picture in (image, *originals):
+        await notify_dev("", bot=bot, image=picture)
 
 
 def log(

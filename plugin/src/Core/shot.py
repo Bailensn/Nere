@@ -475,8 +475,8 @@ def _draw(name: str, level: str, avatar_raw, qq: int, prepared) -> bytes:
     return buf.getvalue()
 
 
-async def capture(bot, event) -> bytes | None:
-    """把一条群消息或群文件上传通知渲染成 PNG；无法渲染时返回 None。"""
+async def capture(bot, event) -> tuple[bytes, list[bytes]] | None:
+    """把一条群消息或群文件上传通知渲染成 PNG，并返回原消息里的原图；无法渲染时返回 None。"""
     if bot is None or not FONT.exists():
         return None
     group_id = _int(getattr(event, "group_id", 0))
@@ -493,6 +493,7 @@ async def capture(bot, event) -> bytes | None:
     avatar_task = _avatar(user_id)
     jobs = []
     items = []
+    image_jobs = []
     image_count = 0
     for kind, data in _segments(message):
         if kind == "text":
@@ -506,7 +507,9 @@ async def capture(bot, event) -> bytes | None:
             else:
                 image_count += 1
                 jobs.append(_image_data(bot, data))
-                items.append(("image", len(jobs) - 1))
+                index = len(jobs) - 1
+                items.append(("image", index))
+                image_jobs.append(index)
         elif kind == "forward":
             jobs.append(_forward_preview(bot, data))
             items.append(("forward", len(jobs) - 1))
@@ -535,6 +538,7 @@ async def capture(bot, event) -> bytes | None:
     info = results[0] if isinstance(results[0], dict) else {}
     avatar_raw = results[1] if isinstance(results[1], bytes) else None
     job_results = results[2:]
+    originals = [raw for raw in (job_results[i] for i in image_jobs) if isinstance(raw, bytes) and raw]
     name = _member_name(info) or sender_fallback or "未知"
 
     prepared = []
@@ -565,4 +569,5 @@ async def capture(bot, event) -> bytes | None:
                 prepared.append(("text", detail))
             else:
                 prepared.append(("text", f"[文件] {detail}"))
-    return await asyncio.to_thread(_draw, name, _level(info), avatar_raw, user_id, prepared)
+    image = await asyncio.to_thread(_draw, name, _level(info), avatar_raw, user_id, prepared)
+    return image, originals

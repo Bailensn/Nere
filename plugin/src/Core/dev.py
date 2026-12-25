@@ -26,7 +26,7 @@ def dev_group_id() -> int:
 async def notify_dev(
     text: str, *, bot=None, file: Path | None = None, image: bytes | None = None
 ) -> bool:
-    """发文本（可选附图片或文件）到开发群；未配置、没有 Bot 或发送失败返回 False。"""
+    """发文本，或 text 为空时只发图片（可附文件）；未配置、没有 Bot 或发送失败返回 False。"""
     target = dev_group_id()
     if not target:
         return False
@@ -37,7 +37,12 @@ async def notify_dev(
         logger.warning(f"开发群 {target} 通知未发送：没有在线 Bot")
         return False
     try:
-        message = MessageSegment.text(text) + MessageSegment.image(image) if image else text
+        if image and text:
+            message = MessageSegment.text(text) + MessageSegment.image(image)
+        elif image:
+            message = MessageSegment.image(image)
+        else:
+            message = text
         await bot.send_group_msg(group_id=target, message=message)
     except Exception as exc:
         logger.warning(f"开发群 {target} 通知发送失败：{exc}")
