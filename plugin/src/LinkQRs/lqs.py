@@ -6,9 +6,10 @@
 TLD 后不能紧跟标识符字符，避免把 rel.plt 这类文本当成链接；像 main.py 这种
 “域名后缀恰好是文件扩展名”的写法也直接放过，避免误伤代码 / 文件名。
 
-二维码用 zxing-cpp 解码（Pillow 读图）。图片超过 qr.max_bytes、单条消息超过
-qr.max_images 张时跳过。群号按 numbers.min_digits ~ max_digits 位的数字串识别，
-位宽可在 LinkQRs.json 里调整。全程不发送消息，只写 log/ 下的日志；违规次数持久化在
+二维码用 zxing-cpp 解码（Pillow 读图），图片文字用 RapidOCR（ONNX）识别后找链接，
+默认 5 秒超时（ocr.timeout）。图片超过 qr.max_bytes、单条消息超过 qr.max_images 张
+时跳过。群号按 numbers.min_digits ~ max_digits 位的数字串识别，位宽可在
+LinkQRs.json 里调整。全程不发送消息，只写 log/ 下的日志；违规次数持久化在
 data/linkqr_counter.db。惩罚阶梯与 FileManage/fm.py 一致：1 小时 -> 1 天 -> 踢黑。
 """
 
@@ -17,6 +18,7 @@ import base64
 import re
 import sqlite3
 import tempfile
+import time
 import unicodedata
 from pathlib import Path
 
@@ -48,6 +50,7 @@ CONFIG = _json.loads(Path(__file__).with_name("LinkQRs.json").read_text("utf-8")
 LINKS_CFG = CONFIG.get("links") or {}
 NUMBERS_CFG = CONFIG.get("numbers") or {}
 QR_CFG = CONFIG.get("qr") or {}
+OCR_CFG = CONFIG.get("ocr") or {}
 LINKS_ON = bool(LINKS_CFG.get("enabled", True))
 ALLOW = [
     str(host).strip().lower().strip(".")
@@ -60,6 +63,8 @@ NUM_MAX = max(NUM_MIN, int(NUMBERS_CFG.get("max_digits", 12)))
 QR_ON = bool(QR_CFG.get("enabled", True))
 QR_MAX_BYTES = max(0, int(QR_CFG.get("max_bytes", 8 * 1024 * 1024)))
 QR_MAX_IMAGES = max(0, int(QR_CFG.get("max_images", 3)))
+OCR_ON = bool(OCR_CFG.get("enabled", True)) and LINKS_ON
+OCR_TIMEOUT = max(0.1, float(OCR_CFG.get("timeout", 5)))
 
 # 零宽字符：QQ 里常被用来隔开链接关键字
 _ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"), None)
@@ -73,6 +78,16 @@ except Exception:  # 缺依赖或二进制不兼容时只关掉二维码识别�
 
 if QR_ON and zxingcpp is None:
     logger.warning("LinkQRs: 二维码识别不可用（需要 zxing-cpp 和 pillow），已跳过")
+    QR_ON = False
+
+_ocr_engine = None
+if OCR_ON:
+    try:
+        from rapidocr import RapidOCR
+        _ocr_engine = RapidOCR(params={"Global.use_cls": False})
+    except Exception as exc:
+        logger.warning(f"LinkQRs: OCR 不可用（需要 rapidocr + onnxruntime），已跳过：{exc}")
+        OCR_ON = False
 
 # 常见“文件后缀”，用来放过 main.py / app.tar.gz / README.md 这类纯文件名。
 # 只对不带路径的裸域名生效：example.com/docs 仍然算链接。
@@ -230,27 +245,61 @@ async def fetch_image(bot: Bot, data: dict) -> tuple[Path | None, bool]:
     return (path, False) if path.is_file() else (None, False)
 
 
-async def qr_text(bot: Bot, data: dict) -> str | None:
-    """图片里有二维码就返回内容（无文本时返回占位），否则 None。"""
+def ocr_text(path: Path) -> str:
+    """同步识别，放在线程里跑；返回空串表示没识别到文字。"""
+    if _ocr_engine is None:
+        return ""
+    try:
+        result = _ocr_engine(str(path))
+        items = getattr(result, "txts", None) or []
+        lines = []
+        for item in items:
+            text = item[0] if isinstance(item, (list, tuple)) else item
+            if text:
+                lines.append(str(text))
+        return "\n".join(lines)
+    except Exception as exc:
+        logger.debug(f"LinkQRs: OCR 失败 {path}: {exc}")
+        return ""
+
+
+async def inspect_image(bot: Bot, data: dict) -> tuple[str, str] | None:
+    """返回 ("二维码", 内容) 或 ("图片链接", 链接)，都没命中返回 None。"""
     known = to_int(data.get("file_size") or data.get("size"))
     if QR_MAX_BYTES and known > QR_MAX_BYTES:
         return None
+    started = time.monotonic()
     path, temp = await fetch_image(bot, data)
     if path is None:
         return None
     try:
         if QR_MAX_BYTES and path.stat().st_size > QR_MAX_BYTES:
             return None
-        texts = await asyncio.to_thread(decode_qr, path)
+        if QR_ON:
+            texts = await asyncio.to_thread(decode_qr, path)
+            if texts:
+                return ("二维码", texts[0] or "（无文本）")
+        if OCR_ON:
+            remaining = OCR_TIMEOUT - (time.monotonic() - started)
+            if remaining <= 0:
+                return None
+            try:
+                text = await asyncio.wait_for(asyncio.to_thread(ocr_text, path), remaining)
+            except TimeoutError:
+                logger.debug(f"LinkQRs: OCR 超时 {path}")
+                return None
+            link = find_link(text)
+            if link:
+                return ("图片链接", link)
     except OSError:
         return None
     finally:
         if temp:
             path.unlink(missing_ok=True)
-    return (texts[0] or "（无文本）") if texts else None
+    return None
 
 
-async def scan_images(bot: Bot, segments, budget: list[int]) -> str | None:
+async def scan_images(bot: Bot, segments, budget: list[int]) -> tuple[str, str] | None:
     images = []
     for seg in segments:
         if budget[0] <= 0:
@@ -261,8 +310,8 @@ async def scan_images(bot: Bot, segments, budget: list[int]) -> str | None:
         images.append(seg["data"])
     if not images:
         return None
-    texts = await run_bounded(images, lambda data: qr_text(bot, data))
-    return next((text for text in texts if text is not None), None)
+    hits = await run_bounded(images, lambda data: inspect_image(bot, data))
+    return next((hit for hit in hits if hit is not None), None)
 
 
 def text_of(segments) -> str:
@@ -328,10 +377,10 @@ async def _(bot: Bot, event: GroupMessageEvent):
         number = find_number(event.get_plaintext())
         if number:
             hit = ("群号", number)
-    if hit is None and QR_ON and budget[0] > 0:
-        text = await scan_images(bot, outer, budget)
-        if text is not None:
-            hit = ("二维码", text)
+    if hit is None and (QR_ON or OCR_ON) and budget[0] > 0:
+        found = await scan_images(bot, outer, budget)
+        if found:
+            hit = found
     if hit is None:
         async for segments in iter_forward(bot, event.message):
             if LINKS_ON:
@@ -344,10 +393,11 @@ async def _(bot: Bot, event: GroupMessageEvent):
                 if number:
                     hit = ("转发中的群号", number)
                     break
-            if QR_ON and budget[0] > 0:
-                text = await scan_images(bot, segments, budget)
-                if text is not None:
-                    hit = ("转发中的二维码", text)
+            if (QR_ON or OCR_ON) and budget[0] > 0:
+                found = await scan_images(bot, segments, budget)
+                if found:
+                    kind, detail = found
+                    hit = (f"转发中的{kind}", detail)
                     break
 
     if hit is None:

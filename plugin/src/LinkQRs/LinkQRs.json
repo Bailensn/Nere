@@ -8,6 +8,10 @@
     "min_digits": 8,
     "max_digits": 12
   },
+  "ocr": {
+    "enabled": true,
+    "timeout": 5
+  },
   "qr": {
     "enabled": true,
     "max_bytes": 8388608,
