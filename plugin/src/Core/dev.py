@@ -137,7 +137,7 @@ async def notify_dev_forward(parts: list[str | bytes | Path], *, bot=None) -> bo
 
 
 async def notify_dev_report(text: str, path: Path, *, bot=None) -> bool:
-    """错误报告（文本 + zip）放进合并转发；文件塞不进时文本进转发、zip 单独发群文件，不套内层。"""
+    """错误报告（文本 + zip）直接进合并转发；塞不进时先发到机器人自己私聊，再把这条记录整条转发进开发群。"""
     target = dev_group_id()
     if not target:
         return False
@@ -145,8 +145,27 @@ async def notify_dev_report(text: str, path: Path, *, bot=None) -> bool:
     if bot is None:
         return False
     name = await _bot_name(bot)
-    if await _send_forward(bot, target, _nodes([text, path], bot, name)):
+    nodes = _nodes([text, path], bot, name)
+    if await _send_forward(bot, target, nodes):
         return True
+    # 直接塞不进：同一条合并转发先发到机器人自己的私聊，再把这条记录整条转发到开发群（不套内层）
+    refs = []
+    try:
+        resp = await bot.send_private_forward_msg(user_id=int(bot.self_id), messages=nodes)
+        if isinstance(resp, dict):
+            refs = [
+                str(resp[key])
+                for key in ("message_id", "forward_id", "res_id")
+                if resp.get(key)
+            ]
+    except Exception as exc:
+        logger.warning(f"错误报告发到机器人私聊失败：{exc}")
+    for ref in dict.fromkeys(refs):
+        try:
+            await bot.call_api("forward_group_single_msg", group_id=target, message_id=ref)
+            return True
+        except Exception as exc:
+            logger.warning(f"错误报告从机器人私聊转进开发群失败：{exc}")
     if await _send_forward(bot, target, _nodes([text], bot, name)):
         return await _upload_group_file(bot, target, path)
     return await notify_dev(text, bot=bot, file=path)
