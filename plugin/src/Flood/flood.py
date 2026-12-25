@@ -14,6 +14,7 @@ from pathlib import Path
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
+from plugin.src.Core import journal
 from plugin.src.Core.devlog import duration, log
 from plugin.src.Core.guard import is_exempt
 from plugin.src.Core.names import event_name, fetch_name
@@ -159,6 +160,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
         return
     STREAKS.pop(key, None)
     reason = why(kind, value, count)
+    journal.trigger(event, "刷屏", reason)
     name = event_name(event) or await fetch_name(bot, event.group_id, event.user_id)
     # 先处罚再撤回，限流挡住的处罚也照样清掉这一轮
     await punish(bot, event.group_id, event.user_id, reason, name, source=event)

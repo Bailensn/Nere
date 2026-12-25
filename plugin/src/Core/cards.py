@@ -21,6 +21,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.log import logger
 
+from plugin.src.Core import journal
 from plugin.src.Core.forward import normalize
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.remote import parse_remote
@@ -190,6 +191,7 @@ async def _build(
     folders: list[dict] = []
     cards: list[dict] = []
     parsed = [(_sender(node), node) for node in await _fetch(bot, data)]
+    journal.log("进度", f"查名片 群 {group_id} 展开第 {depth + 1} 层：{len(parsed)} 个节点")
     names_by_qq: dict[int, set[str]] = {}
     for (qq, name), _ in parsed:
         if qq > 0 and name:
@@ -285,6 +287,7 @@ def _save_debug(message_id: int, nodes: list, meta: dict) -> Path:
 
 async def _debug(bot: Bot, event: MessageEvent) -> None:
     """把回复的合并转发原始数据私聊给主人：短的发 json，长的按节点分组打包成 zip。"""
+    journal.trigger(event, "查名片调试")
     reply = getattr(event, "reply", None)
     if reply is None:
         await matcher.finish("请回复要查的消息")
@@ -321,6 +324,7 @@ async def _debug(bot: Bot, event: MessageEvent) -> None:
 
 
 async def _cards(bot: Bot, event: MessageEvent, group_id: int, private: bool) -> None:
+    journal.trigger(event, "查名片", f"群 {group_id}")
     reply = getattr(event, "reply", None)
     if reply is None:
         await matcher.finish("请回复要查的消息")

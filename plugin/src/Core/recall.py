@@ -12,6 +12,7 @@ from nonebot.adapters.onebot.v11 import (
     PrivateMessageEvent,
 )
 
+from plugin.src.Core import journal
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.mute_state import fetch_members
 from plugin.src.Core.ops import log, ops, to_int
@@ -144,6 +145,10 @@ async def recall_messages(
                 ok = await ops.recall_many(bot, batch_ids)
                 recalled += ok
                 failed += len(batch_ids) - ok
+            journal.log(
+                "进度",
+                f"群 {group_id} 批量撤回第 {pages} 页：已撤回 {recalled}/{count} 条",
+            )
             if recalled >= count:
                 break
             seqs = [to_int(msg.get("message_seq")) for msg in batch]
@@ -180,6 +185,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
     matched = COMMAND.fullmatch(event.get_plaintext().strip())
     if matched is None:
         return
+    journal.trigger(event, "批量撤回", f"群 {event.group_id} 数量 {matched[1]}")
     await matcher.finish(
         await recall_messages(bot, event, event.group_id, int(matched[1]))
     )
@@ -197,6 +203,11 @@ async def _(bot: Bot, event: PrivateMessageEvent):
     if group_id <= 0:
         await matcher.finish("群号无效")
     target = int(matched[2]) if matched[2] is not None else None
+    journal.trigger(
+        event,
+        "批量撤回",
+        f"群 {group_id} 数量 {matched[1]}" + (f" QQ {target}" if target else ""),
+    )
     await matcher.finish(
         await recall_messages(bot, event, group_id, int(matched[1]), target)
     )

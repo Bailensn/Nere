@@ -24,6 +24,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.log import logger
 
+from plugin.src.Core import journal
 from plugin.src.Core.devlog import duration, log
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.mute_state import fetch_members, parse_members
@@ -254,11 +255,15 @@ async def reconcile() -> int:
 
 async def _loop():
     while True:
-        for job in (renew_due, reconcile):
+        for name, job in (("续期", renew_due), ("对账", reconcile)):
+            journal.log("任务", f"永久禁言{name}开始")
             try:
-                await job()
+                count = await job()
             except Exception:
                 logger.exception(f"永久禁言 {job.__name__} 异常")
+                journal.log("错误", f"永久禁言{name}失败")
+            else:
+                journal.log("任务", f"永久禁言{name}完成：处理 {count} 人")
         try:
             await asyncio.wait_for(_wake.wait(), TICK)
         except asyncio.TimeoutError:
@@ -326,6 +331,7 @@ async def _(bot: Bot, event: MessageEvent):
     if is_master(target):
         await matcher.finish("不能永久禁言主人")
     nickname = nickname or await fetch_name(bot, group_id, target)
+    journal.trigger(event, "永久禁言", f"群 {group_id} QQ {target}")
     if await set_permanent(bot, group_id, target, nickname):
         await matcher.finish(f"已永久禁言 QQ {target}（群 {group_id}），正在撤回其消息")
     await matcher.finish(
@@ -339,6 +345,11 @@ async def _(bot: Bot, event: GroupBanNoticeEvent):
         return
     if event.operator_id == event.self_id or event.user_id not in permanent(event.group_id):
         return
+    journal.trigger(
+        event,
+        "永久禁言被解禁",
+        f"群 {event.group_id} QQ {event.user_id} 操作者 {event.operator_id}",
+    )
     nickname = await fetch_name(bot, event.group_id, event.user_id)
     if await ops.mute(bot, event.group_id, event.user_id, MUTE, force=True):
         if event.user_id not in permanent(event.group_id):

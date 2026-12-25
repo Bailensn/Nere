@@ -20,6 +20,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.log import logger
 
+from plugin.src.Core import journal
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.mute_state import fetch_members
 from plugin.src.Core.names import fetch_name, member_name
@@ -132,9 +133,22 @@ async def reconcile_bans() -> int:
     if not targets:
         return 0
     jobs = await group_jobs()
-    return sum(
-        await run_bounded(jobs, lambda job: ban_group_members(job[0], job[1], targets))
-    )
+    if not jobs:
+        journal.log("任务", "全群踢黑对账：机器人不在任何群")
+        return 0
+    journal.log("任务", f"全群踢黑对账：黑名单 {len(targets)} 人，{len(jobs)} 个群")
+    done = 0
+
+    async def one(job) -> int:
+        nonlocal done
+        count = await ban_group_members(job[0], job[1], targets)
+        done += 1
+        journal.log(
+            "进度", f"全群踢黑对账 {done}/{len(jobs)}：群 {job[1]} 补踢 {count} 人"
+        )
+        return count
+
+    return sum(await run_bounded(jobs, one))
 
 
 @matcher.handle()
@@ -151,6 +165,7 @@ async def _(bot: Bot, event: PrivateMessageEvent):
         if is_master(target):
             await matcher.finish("不能踢黑主人")
         add_ban(target)
+        journal.trigger(event, "全群踢黑", f"QQ {target}")
         jobs = await group_jobs()
         if not jobs:
             await matcher.finish(f"已记录全群踢黑 QQ {target}，机器人当前不在任何群")
@@ -188,6 +203,7 @@ async def _(bot: Bot, event: PrivateMessageEvent):
         await matcher.finish(f"不能{action}机器人自己")
     if is_master(target):
         await matcher.finish(f"不能{action}主人")
+    journal.trigger(event, "主人操作", f"群 {group_id} {action} QQ {target}")
     nickname = await fetch_name(bot, group_id, target)
     if action == "踢黑":
         done = await ops.ban(bot, group_id, target, force=True)
@@ -214,10 +230,12 @@ async def _(bot: Bot, event: GroupIncreaseNoticeEvent):
     if is_master(event.user_id):
         return
     if event.user_id == event.self_id:
+        journal.trigger(event, "机器人加入群", "按全局黑名单对账")
         await ban_group_members(bot, event.group_id, banned())
         return
     if not is_banned(event.user_id):
         return
+    journal.trigger(event, "黑名单成员加群", "重新踢黑")
     nickname = await fetch_name(bot, event.group_id, event.user_id)
     if await ops.ban(bot, event.group_id, event.user_id, force=True, announce=True):
         log(
@@ -243,6 +261,7 @@ async def _(bot: Bot, event: GroupRequestEvent):
         return
     if is_master(event.user_id) or not is_banned(event.user_id):
         return
+    journal.trigger(event, "黑名单加群申请", "拒绝")
     nickname = await fetch_name(bot, event.group_id, event.user_id)
     try:
         await bot.call_api(
@@ -266,10 +285,14 @@ async def _reconcile_loop():
     while True:
         await _wake.wait()
         _wake.clear()
+        journal.log("任务", "全群踢黑对账开始")
         try:
-            await reconcile_bans()
+            count = await reconcile_bans()
         except Exception:
             logger.exception("全群踢黑对账失败")
+            journal.log("错误", "全群踢黑对账失败")
+        else:
+            journal.log("任务", f"全群踢黑对账完成：补踢 {count} 人")
 
 
 driver = get_driver()

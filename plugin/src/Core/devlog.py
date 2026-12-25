@@ -7,6 +7,7 @@ from pathlib import Path
 import nonebot
 from nonebot.log import logger
 
+from plugin.src.Core import journal
 from plugin.src.Core.dev import dev_group_id, notify_dev, notify_dev_forward
 
 LOG = Path(__file__).resolve().parents[3] / "log"
@@ -107,6 +108,7 @@ def log(
     now = datetime.now()
     with (LOG / f"{kind}.log").open("a", encoding="utf-8") as f:
         f.write(f"{now:%Y-%m-%d %H:%M:%S} {text}\n")
+    journal.log("操作", f"{KINDS.get(kind, kind)} {text}")
     if kind == "recall" or not dev_group_id():
         return
     try:

@@ -8,6 +8,7 @@
 import asyncio
 import re
 import sqlite3
+import time
 from contextlib import suppress
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.log import logger
 
+from plugin.src.Core import journal
 from plugin.src.Core.devlog import duration, log
 from plugin.src.Core.forward import iter_forward
 from plugin.src.Core.guard import is_exempt, is_master
@@ -161,6 +163,7 @@ async def _(bot: Bot, event: GroupUploadNoticeEvent):
     reason = detect(file.name, file.size)
     if not reason or await is_exempt(bot, event):
         return
+    journal.trigger(event, "违规群文件", f"“{file.name}”（{reason}）")
     name = event_name(event) or await fetch_name(bot, event.group_id, event.user_id)
     deleted = await ops.recall_file(bot, event.group_id, file.id, file.busid)
     log(
@@ -195,6 +198,7 @@ async def handle_file(bot: Bot, event: GroupMessageEvent, info, source: str) -> 
     reason = detect(name, size)
     if not reason:
         return False
+    journal.trigger(event, "违规群文件", f"{source} “{name}”（{reason}）")
     nickname = event_name(event) or await fetch_name(bot, event.group_id, event.user_id)
     await ops.recall(bot, event.message_id)
     deleted = bool(file_id) and await ops.recall_file(
@@ -338,13 +342,25 @@ async def scan_groups() -> int:
             seen.add(group_id)
             jobs.append((bot, group_id))
 
+    if not jobs:
+        journal.log("任务", "群文件扫描：没有可扫描的群")
+        return 0
+    journal.log("任务", f"群文件扫描开始：{len(jobs)} 个群")
+    done = 0
+
     async def one(job) -> int:
+        nonlocal done
         bot, group_id = job
         try:
-            return await scan_group(bot, group_id)
+            count = await scan_group(bot, group_id)
         except Exception:
             logger.exception(f"扫描群 {group_id} 文件失败")
-            return 0
+            count = 0
+        done += 1
+        journal.log(
+            "进度", f"群文件扫描 {done}/{len(jobs)}：群 {group_id} 删除 {count} 个"
+        )
+        return count
 
     return sum(await run_bounded(jobs, one))
 
@@ -366,17 +382,28 @@ async def _(bot: Bot, event: MessageEvent):
             await patrol_matcher.finish("群号无效")
     else:
         return
+    journal.trigger(event, "群文件巡查", f"群 {group_id}")
     n = await scan_group(bot, group_id)
+    journal.log("进度", f"群文件巡查 群 {group_id}：删除 {n} 个")
     await patrol_matcher.finish(f"巡查完成，共删除{n}个文件")
 
 
 async def _scan_loop():
     while True:
         await asyncio.sleep(SCAN_INTERVAL)
+        journal.log("任务", "定期群文件扫描开始")
+        started = time.monotonic()
         try:
-            await scan_groups()
+            deleted = await scan_groups()
         except Exception:
             logger.exception("定期扫描群文件失败")
+            journal.log("错误", "定期群文件扫描失败")
+        else:
+            journal.log(
+                "任务",
+                f"定期群文件扫描完成：删除 {deleted} 个文件，"
+                f"耗时 {time.monotonic() - started:.1f}s",
+            )
 
 
 _task: asyncio.Task | None = None
@@ -388,6 +415,7 @@ async def _start_scan():
     global _task
     if _task is None or _task.done():
         _task = asyncio.create_task(_scan_loop())
+        journal.log("任务", f"群文件定期扫描已启动，间隔 {SCAN_INTERVAL} 秒")
 
 
 @driver.on_shutdown

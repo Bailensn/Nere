@@ -9,6 +9,7 @@ from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageEvent
 from nonebot.log import logger
 
+from plugin.src.Core import journal
 from plugin.src.Core.guard import MASTERS, is_master
 from plugin.src.Core.workers import run_bounded
 
@@ -33,6 +34,8 @@ def pack() -> tuple[Path, int, int]:
                 zf.write(file, file.relative_to(ROOT).as_posix())
                 files += 1
                 size += file.stat().st_size
+                if files % 100 == 0:
+                    journal.log("进度", f"数据导出已打包 {files} 个文件")
     return path, files, size
 
 
@@ -61,7 +64,11 @@ async def send(bot: Bot, path: Path, files: int, size: int) -> bool:
 async def _(bot: Bot, event: MessageEvent):
     if not is_master(event.user_id) or event.get_plaintext().strip() != COMMAND:
         return
+    journal.trigger(event, "导出数据")
+    journal.log("任务", "数据导出开始")
     path, files, size = await asyncio.to_thread(pack)
+    journal.log("进度", f"数据导出打包完成：{files} 个文件，{size / 1024:.1f}KB")
     sent = await send(bot, path, files, size)
+    journal.log("任务", f"数据导出{'完成' if sent else '失败'}：{path.name}")
     if isinstance(event, GroupMessageEvent):
         await matcher.finish(f"已私发 {path.name}" if sent else "导出失败，请查看日志")

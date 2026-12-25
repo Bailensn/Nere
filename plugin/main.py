@@ -17,7 +17,15 @@ from plugin.src.BannedWords import bw
 from plugin.src.FileManage import fm
 from plugin.src.Flood import flood
 from plugin.src.LinkQRs import lqs
-from plugin.src.Core import counters, export, kick, permanent_mute, mute_admin, recall
+from plugin.src.Core import (
+    counters,
+    export,
+    journal,
+    kick,
+    mute_admin,
+    permanent_mute,
+    recall,
+)
 from plugin.src.Core.dev import dev_group_id, notify_dev_report
 from plugin.src.Core.guard import MASTERS
 from plugin.src.Core.workers import run_bounded
@@ -134,10 +142,14 @@ async def _flush() -> None:
     await asyncio.sleep(WINDOW)
     batch, _pending[:] = _pending[:], []
     if batch:
+        journal.log("任务", f"错误报告发送开始：{len(batch)} 条")
         try:
             await _send(batch)
-        except Exception:
+        except Exception as exc:
             logger.exception("发送错误报告失败")
+            journal.log("错误", f"错误报告发送失败：{_summary(exc)}")
+        else:
+            journal.log("任务", "错误报告发送完成")
     _task = asyncio.create_task(_flush()) if _pending else None
 
 
@@ -162,6 +174,7 @@ async def report_error(
                 detail=_detail(bot, event, where, exception),
             )
         )
+        journal.log("错误", f"{where} | {_summary(exception)}")
         _ensure_task()
     except Exception:
         logger.exception("记录错误报告失败")

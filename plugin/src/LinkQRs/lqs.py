@@ -27,6 +27,7 @@ from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 from nonebot.log import logger
 
+from plugin.src.Core import journal
 from plugin.src.Core.devlog import duration, log
 from plugin.src.Core.forward import iter_forward, normalize
 from plugin.src.Core.guard import is_exempt
@@ -418,6 +419,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if hit is None:
         return
     kind, detail = hit
+    journal.trigger(event, kind, f"“{short(detail)}”")
     name = event_name(event) or await fetch_name(bot, event.group_id, event.user_id)
     recalled = await ops.recall(bot, event.message_id)
     log(

@@ -6,6 +6,7 @@ from pathlib import Path
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
 
+from plugin.src.Core import journal
 from plugin.src.Core.devlog import duration, log
 from plugin.src.Core.forward import iter_forward
 from plugin.src.Core.guard import is_exempt
@@ -98,6 +99,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
     if not words:
         return
     word = words[0]
+    journal.trigger(event, "违禁词", f"命中“{word}”")
     if await ops.recall(bot, event.message_id):
         log("recall", f"{event.group_id} {event.user_id} 撤回 {event.message_id} “{word}”")
     if not ops.available(event.group_id, event.user_id):

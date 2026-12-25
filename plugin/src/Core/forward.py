@@ -2,6 +2,7 @@
 
 from typing import Any, AsyncIterator
 
+from plugin.src.Core import journal
 from plugin.src.Core.workers import run_bounded
 
 MAX_DEPTH = 3
@@ -105,6 +106,11 @@ async def send_forward(
     if len(pages) == 1:
         await send(pages[0])
         return
+    journal.log(
+        "进度",
+        f"合并转发分页发送：{len(nodes)} 个节点，{len(pages)} 页，"
+        f"{'私聊' if private else '群'} {target}",
+    )
     responses = await run_bounded(pages, send)
     ids = []
     for resp in responses:

@@ -18,7 +18,7 @@ import time
 from nonebot.adapters.onebot.v11 import Bot
 from nonebot.log import logger
 
-from plugin.src.Core import guard
+from plugin.src.Core import guard, journal
 from plugin.src.Core.devlog import log
 from plugin.src.Core.workers import WORKERS, run_bounded
 
@@ -161,6 +161,7 @@ class Ops:
         """只从目标群的最新消息往前遍历，撤回该人发过的消息。"""
         recalled = pages = 0
         capped = False
+        journal.log("任务", f"群 {group_id} QQ {user_id} 遍历撤回开始（{action}）")
         try:
             seq, seen = 0, set()  # seq 为 0 表示从最新开始
             while pages < self.HISTORY_MAX_PAGES:
@@ -190,6 +191,10 @@ class Ops:
                     eligible.append(message_id)
                 if eligible:
                     recalled += await self.recall_many(bot, eligible)
+                journal.log(
+                    "进度",
+                    f"群 {group_id} QQ {user_id} 遍历撤回第 {pages} 页：已撤回 {recalled} 条",
+                )
                 seqs = [to_int(msg.get("message_seq")) for msg in batch]
                 seqs = [s for s in seqs if s]
                 nxt = min(seqs) - 1 if seqs else 0  # 下一页取比这一页最旧一条更早的

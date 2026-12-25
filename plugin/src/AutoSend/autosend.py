@@ -8,6 +8,8 @@ from nonebot import on_message
 from nonebot.adapters.onebot.v11 import MessageEvent
 from nonebot.log import logger
 
+from plugin.src.Core import journal
+
 try:
     import simdjson as _json
 except ImportError:
@@ -70,4 +72,5 @@ async def _(event: MessageEvent):
     if last is not None and now - last < COOLDOWN:
         return
     LAST[key] = now
+    journal.trigger(event, "自动回复", f"回复“{reply[:80]}”")
     await matcher.send(reply)

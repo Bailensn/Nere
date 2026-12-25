@@ -19,6 +19,7 @@ from nonebot.adapters.onebot.v11 import (
     PrivateMessageEvent,
 )
 
+from plugin.src.Core import journal
 from plugin.src.Core.forward import send_forward
 from plugin.src.Core.guard import is_master
 from plugin.src.Core.remote import parse_remote
@@ -152,6 +153,11 @@ async def _(bot: Bot, event: MessageEvent):
         qq = int(m[1]) if m[1] else None
         if group_id <= 0:
             await matcher.finish("群号无效")
+        journal.trigger(
+            event,
+            "清空计数器",
+            f"群 {group_id}" + (f" QQ {qq}" if qq else " 全部"),
+        )
         if qq is None:
             if await asyncio.to_thread(clear, group_id):
                 await matcher.finish(f"已清空{label}所有计数器")
@@ -163,6 +169,7 @@ async def _(bot: Bot, event: MessageEvent):
         return
     if group_id <= 0:
         await matcher.finish("群号无效")
+    journal.trigger(event, "查看计数器", f"群 {group_id}")
     people = await asyncio.to_thread(counts, group_id)
     if not people:
         await matcher.finish(f"{label}暂无计数器记录")

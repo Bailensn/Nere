@@ -16,6 +16,7 @@ from nonebot.adapters.onebot.v11 import (
     PrivateMessageEvent,
 )
 
+from plugin.src.Core import journal
 from plugin.src.Core.forward import send_forward
 from plugin.src.Core.guard import is_admin_or_owner, is_master
 from plugin.src.Core.mute_state import fetch_members, parse_members
@@ -191,7 +192,10 @@ async def _(bot: Bot, event: GroupMessageEvent):
         return
     if not (is_master(event.user_id) or await is_admin_or_owner(bot, event)):
         return
-    result = await _dispatch(bot, event.group_id, event.get_plaintext().strip())
+    text = event.get_plaintext().strip()
+    if text in (COMMAND, UNMUTE_ALL) or UNMUTE.fullmatch(text):
+        journal.trigger(event, "禁言管理", text)
+    result = await _dispatch(bot, event.group_id, text)
     if result is not None:
         await matcher.finish(result)
 
@@ -202,6 +206,8 @@ async def _(bot: Bot, event: PrivateMessageEvent):
     if remote is None:
         return
     group_id, text = remote
+    if text in (COMMAND, UNMUTE_ALL) or UNMUTE.fullmatch(text):
+        journal.trigger(event, "禁言管理", f"群 {group_id} {text}")
     result = await _dispatch(bot, group_id, text, event.user_id)
     if result is not None:
         await matcher.finish(result)
