@@ -56,9 +56,17 @@ def _bot_for(source):
     return bots.get(str(getattr(source, "self_id", ""))) or next(iter(bots.values()), None)
 
 
+def _content(source) -> str:
+    getter = getattr(source, "get_plaintext", None)
+    return str(getter() or "") if callable(getter) else ""
+
+
 async def _send(line: str, source, bot):
     global _shot_warned
     parts: list[str | bytes] = [line]
+    content = _content(source)
+    if content.strip():
+        parts.append(f"内容:\n{content}")
     if source is not None and bot is not None:
         try:
             from plugin.src.Core import shot
@@ -79,8 +87,11 @@ async def _send(line: str, source, bot):
         return
     # 合并转发发不出去时退回文本 + 图片分开
     await notify_dev(line, bot=bot)
-    for picture in parts[1:]:
-        await notify_dev("", bot=bot, image=picture)
+    for part in parts[1:]:
+        if isinstance(part, str):
+            await notify_dev(part, bot=bot)
+        else:
+            await notify_dev("", bot=bot, image=part)
 
 
 def log(
