@@ -137,7 +137,7 @@ async def notify_dev_forward(parts: list[str | bytes | Path], *, bot=None) -> bo
 
 
 async def notify_dev_report(text: str, path: Path, *, bot=None) -> bool:
-    """错误报告（文本 + zip）直接进合并转发；塞不进时先发到机器人自己私聊，再把这条记录整条转发进开发群。"""
+    """错误报告（文本 + zip）直接进合并转发；塞不进时先发到机器人自己私聊，再把这条记录整条转发进开发群并删除。"""
     target = dev_group_id()
     if not target:
         return False
@@ -163,9 +163,15 @@ async def notify_dev_report(text: str, path: Path, *, bot=None) -> bool:
     for ref in dict.fromkeys(refs):
         try:
             await bot.call_api("forward_group_single_msg", group_id=target, message_id=ref)
-            return True
         except Exception as exc:
             logger.warning(f"错误报告从机器人私聊转进开发群失败：{exc}")
+            continue
+        try:
+            # LLBot 的 message_id 是长整型字符串，传 int 会丢精度
+            await bot.call_api("delete_msg", message_id=ref)
+        except Exception as exc:
+            logger.warning(f"删除机器人私聊里的错误报告失败：{exc}")
+        return True
     if await _send_forward(bot, target, _nodes([text], bot, name)):
         return await _upload_group_file(bot, target, path)
     return await notify_dev(text, bot=bot, file=path)
