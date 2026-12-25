@@ -1,4 +1,4 @@
-"""统一日志：写 log/<kind>.log；撤回日志只写文件，其他通知开发群并可附原消息截图。"""
+"""统一日志：写 log/<kind>.log；撤回日志只写文件，其他通知开发群（合并转发）。"""
 
 import asyncio
 from datetime import datetime
@@ -7,7 +7,7 @@ from pathlib import Path
 import nonebot
 from nonebot.log import logger
 
-from plugin.src.Core.dev import dev_group_id, notify_dev
+from plugin.src.Core.dev import dev_group_id, notify_dev, notify_dev_forward
 
 LOG = Path(__file__).resolve().parents[3] / "log"
 LOG.mkdir(exist_ok=True)
@@ -58,27 +58,28 @@ def _bot_for(source):
 
 async def _send(line: str, source, bot):
     global _shot_warned
-    if not await notify_dev(line, bot=bot):
-        return
-    if source is None or bot is None:
-        return
-    try:
-        from plugin.src.Core import shot
+    parts: list[str | bytes] = [line]
+    if source is not None and bot is not None:
+        try:
+            from plugin.src.Core import shot
 
-        result = await asyncio.wait_for(shot.capture(bot, source), CAPTURE_TIMEOUT)
-    except Exception as exc:
-        if not _shot_warned:
+            result = await asyncio.wait_for(shot.capture(bot, source), CAPTURE_TIMEOUT)
+        except Exception as exc:
+            if not _shot_warned:
+                _shot_warned = True
+                logger.warning(f"开发群日志截图生成失败：{exc}")
+            result = None
+        if result:
+            image, originals = result
+            parts += [image, *originals]  # 聊天记录截图在前，原消息里的原图按顺序在后
+        elif not _shot_warned:
             _shot_warned = True
-            logger.warning(f"开发群日志截图生成失败：{exc}")
+            logger.warning("开发群日志截图不可用，只发文本日志")
+    if await notify_dev_forward(parts, bot=bot):
         return
-    if not result:
-        if not _shot_warned:
-            _shot_warned = True
-            logger.warning("开发群日志截图不可用，已只发文本")
-        return
-    image, originals = result
-    # 先发聊天记录截图，再按原顺序把原消息里的图片原图发出去
-    for picture in (image, *originals):
+    # 合并转发发不出去时退回文本 + 图片分开
+    await notify_dev(line, bot=bot)
+    for picture in parts[1:]:
         await notify_dev("", bot=bot, image=picture)
 
 
