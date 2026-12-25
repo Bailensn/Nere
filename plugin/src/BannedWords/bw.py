@@ -115,6 +115,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
                 action="踢出",
                 reason=reason,
                 counter=n,
+                source=event,
             )
     elif step == "ban":
         if await ops.ban(bot, event.group_id, event.user_id, announce=True):
@@ -126,6 +127,7 @@ async def _(bot: Bot, event: GroupMessageEvent):
                 action="踢黑",
                 reason=reason,
                 counter=0,
+                source=event,
             )
     elif await ops.mute(bot, event.group_id, event.user_id, step):
         log(
@@ -135,4 +137,5 @@ async def _(bot: Bot, event: GroupMessageEvent):
             action=f"禁言{duration(step)}",
             reason=reason,
             counter=n,
+            source=event,
         )

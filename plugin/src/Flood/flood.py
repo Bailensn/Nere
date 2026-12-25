@@ -105,7 +105,7 @@ def reset(group_id: int, qq: int):
 
 
 async def punish(
-    bot: Bot, group_id: int, user_id: int, reason: str, nickname: str = ""
+    bot: Bot, group_id: int, user_id: int, reason: str, nickname: str = "", source=None
 ):
     if not ops.available(group_id, user_id):
         return
@@ -121,6 +121,7 @@ async def punish(
                 action="踢黑",
                 reason=reason,
                 counter=0,
+                source=source,
             )
     elif await ops.mute(bot, group_id, user_id, step):
         log(
@@ -130,6 +131,7 @@ async def punish(
             action=f"禁言{duration(step)}",
             reason=reason,
             counter=n,
+            source=source,
         )
 
 
@@ -159,6 +161,6 @@ async def _(bot: Bot, event: GroupMessageEvent):
     reason = why(kind, value, count)
     name = event_name(event) or await fetch_name(bot, event.group_id, event.user_id)
     # 先处罚再撤回，限流挡住的处罚也照样清掉这一轮
-    await punish(bot, event.group_id, event.user_id, reason, name)
+    await punish(bot, event.group_id, event.user_id, reason, name, source=event)
     recalled = await ops.recall_many(bot, ids)
     log("recall", f"{event.group_id} {event.user_id} 撤回刷屏消息 {recalled}/{len(ids)} 条（{reason}）")

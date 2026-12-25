@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import nonebot
+from nonebot.adapters.onebot.v11 import MessageSegment
 from nonebot.log import logger
 
 from plugin.src.Core import guard
@@ -22,8 +23,10 @@ def dev_group_id() -> int:
     return 0
 
 
-async def notify_dev(text: str, *, bot=None, file: Path | None = None) -> bool:
-    """发文本（可选附文件）到开发群；未配置、没有 Bot 或发送失败返回 False。"""
+async def notify_dev(
+    text: str, *, bot=None, file: Path | None = None, image: bytes | None = None
+) -> bool:
+    """发文本（可选附图片或文件）到开发群；未配置、没有 Bot 或发送失败返回 False。"""
     target = dev_group_id()
     if not target:
         return False
@@ -34,7 +37,8 @@ async def notify_dev(text: str, *, bot=None, file: Path | None = None) -> bool:
         logger.warning(f"开发群 {target} 通知未发送：没有在线 Bot")
         return False
     try:
-        await bot.send_group_msg(group_id=target, message=text)
+        message = MessageSegment.text(text) + MessageSegment.image(image) if image else text
+        await bot.send_group_msg(group_id=target, message=message)
     except Exception as exc:
         logger.warning(f"开发群 {target} 通知发送失败：{exc}")
         return False

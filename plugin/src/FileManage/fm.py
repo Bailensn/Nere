@@ -120,7 +120,9 @@ def reset(group_id: int, qq: int):
         db.execute(f"DELETE FROM group_{group_id} WHERE qq = ?", (qq,))
 
 
-async def punish(bot: Bot, group_id: int, user_id: int, why: str, nickname: str = ""):
+async def punish(
+    bot: Bot, group_id: int, user_id: int, why: str, nickname: str = "", source=None
+):
     if not ops.available(group_id, user_id):
         return
     n = bump(group_id, user_id)
@@ -135,6 +137,7 @@ async def punish(bot: Bot, group_id: int, user_id: int, why: str, nickname: str 
                 action="踢黑",
                 reason=why,
                 counter=0,
+                source=source,
             )
     elif await ops.mute(bot, group_id, user_id, step):
         log(
@@ -144,6 +147,7 @@ async def punish(bot: Bot, group_id: int, user_id: int, why: str, nickname: str 
             action=f"禁言{duration(step)}",
             reason=why,
             counter=n,
+            source=source,
         )
 
 
@@ -170,6 +174,7 @@ async def _(bot: Bot, event: GroupUploadNoticeEvent):
         event.user_id,
         f"上传群文件 “{file.name}”（{reason}）",
         name,
+        source=event,
     )
 
 
@@ -201,7 +206,7 @@ async def handle_file(bot: Bot, event: GroupMessageEvent, info, source: str) -> 
         + ("，已删除" if deleted else ""),
     )
     await punish(
-        bot, event.group_id, event.user_id, f"{source} “{name}”（{reason}）", nickname
+        bot, event.group_id, event.user_id, f"{source} “{name}”（{reason}）", nickname, source=event
     )
     return True
 

@@ -1,8 +1,11 @@
-"""统一日志：写 log/<kind>.log；撤回日志只写文件，不发开发群。"""
+"""统一日志：写 log/<kind>.log；撤回日志只写文件，其他通知开发群并可附原消息截图。"""
 
 import asyncio
 from datetime import datetime
 from pathlib import Path
+
+import nonebot
+from nonebot.log import logger
 
 from plugin.src.Core.dev import dev_group_id, notify_dev
 
@@ -10,6 +13,8 @@ LOG = Path(__file__).resolve().parents[3] / "log"
 LOG.mkdir(exist_ok=True)
 
 KINDS = {"recall": "撤回", "kick": "踢出", "ban": "黑名单", "mute": "禁言"}
+CAPTURE_TIMEOUT = 10  # 秒：渲染原消息截图最多等多久，超时只发文本
+_shot_warned = False
 
 
 def duration(seconds: int) -> str:
@@ -46,6 +51,30 @@ def _block(
     return "\n".join(lines)
 
 
+def _bot_for(source):
+    bots = nonebot.get_bots()
+    return bots.get(str(getattr(source, "self_id", ""))) or next(iter(bots.values()), None)
+
+
+async def _send(line: str, source, bot):
+    global _shot_warned
+    image = None
+    if source is not None and bot is not None:
+        try:
+            from plugin.src.Core import shot
+
+            image = await asyncio.wait_for(shot.capture(bot, source), CAPTURE_TIMEOUT)
+        except Exception as exc:
+            if not _shot_warned:
+                _shot_warned = True
+                logger.warning(f"开发群日志截图生成失败：{exc}")
+        if image is None and not _shot_warned:
+            _shot_warned = True
+            logger.warning("开发群日志截图不可用，已只发文本")
+    if not await notify_dev(line, bot=bot, image=image) and image:
+        await notify_dev(line, bot=bot)
+
+
 def log(
     kind: str,
     text: str,
@@ -54,6 +83,7 @@ def log(
     action: str = "",
     reason: str = "",
     counter: int | None = None,
+    source=None,
 ):
     now = datetime.now()
     with (LOG / f"{kind}.log").open("a", encoding="utf-8") as f:
@@ -65,4 +95,5 @@ def log(
     except RuntimeError:
         return
     line = _block(now, kind, text, nickname, action, reason, counter)
-    loop.create_task(notify_dev(line))
+    bot = _bot_for(source) if source is not None else None
+    loop.create_task(_send(line, source, bot))
