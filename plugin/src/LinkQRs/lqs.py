@@ -9,9 +9,10 @@ TLD 后不能紧跟标识符字符，避免把 rel.plt 这类文本当成链接�
 二维码用 zxing-cpp 解码（Pillow 读图），图片文字用 RapidOCR 跑 PP-OCRv6 medium 模型
 识别后找链接，默认 5 秒超时（ocr.timeout）。medium 模型首次使用时自动下载（约 133MB）。
 图片超过 qr.max_bytes、单条消息超过 qr.max_images 张时跳过。群号按
-numbers.min_digits ~ max_digits 位的数字串识别，位宽可在 LinkQRs.json 里调整。
-全程不发送消息，只写 log/ 下的日志；违规次数持久化在 data/linkqr_counter.db。
-惩罚阶梯与 FileManage/fm.py 一致：1 小时 -> 1 天 -> 踢黑。
+numbers.min_digits ~ max_digits 位识别，且数字前后 16 字内要出现 numbers.keywords
+里的词（加群、群号、加我等），避免把普通编号当广告。全程不发送消息，只写 log/ 下的
+日志；违规次数持久化在 data/linkqr_counter.db。惩罚阶梯与 FileManage/fm.py 一致：
+1 小时 -> 1 天 -> 踢黑。
 """
 
 import asyncio
@@ -62,6 +63,17 @@ ALLOW = [
 NUMBERS_ON = bool(NUMBERS_CFG.get("enabled", True))
 NUM_MIN = max(1, int(NUMBERS_CFG.get("min_digits", 8)))
 NUM_MAX = max(NUM_MIN, int(NUMBERS_CFG.get("max_digits", 12)))
+DEFAULT_NUM_KEYWORDS = (
+    "群号", "加群", "进群", "入群", "拉群", "Q群", "QQ群", "企鹅群",
+    "加我", "加好友", "加Q", "加QQ", "私聊", "私我", "联系",
+    "买挂", "卖挂", "出挂", "代练", "外挂",
+)
+NUM_KEYWORDS = tuple(
+    str(word).lower()
+    for word in NUMBERS_CFG.get("keywords", DEFAULT_NUM_KEYWORDS) or []
+    if str(word).strip()
+)
+NUM_WINDOW = 16
 QR_ON = bool(QR_CFG.get("enabled", True))
 QR_MAX_BYTES = max(0, int(QR_CFG.get("max_bytes", 8 * 1024 * 1024)))
 QR_MAX_IMAGES = max(0, int(QR_CFG.get("max_images", 3)))
@@ -185,11 +197,15 @@ def find_link(text: str) -> str | None:
 
 def find_number(text: str) -> str | None:
     text = plain(text)
+    lowered = text.lower()
     spans = [match.span() for match in URL_RE.finditer(text)]
     for match in NUMBER_RE.finditer(text):
         if any(start <= match.start() < end for start, end in spans):
             continue
-        return match.group(0)
+        start, end = match.span()
+        around = lowered[max(0, start - NUM_WINDOW): end + NUM_WINDOW]
+        if any(keyword in around for keyword in NUM_KEYWORDS):
+            return match.group(0)
     return None
 
 

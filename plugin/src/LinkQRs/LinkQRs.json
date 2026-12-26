@@ -6,7 +6,8 @@
   "numbers": {
     "enabled": true,
     "min_digits": 8,
-    "max_digits": 12
+    "max_digits": 12,
+    "keywords": ["群号", "加群", "进群", "入群", "拉群", "Q群", "QQ群", "企鹅群", "加我", "加好友", "加Q", "加QQ", "私聊", "私我", "联系", "买挂", "卖挂", "出挂", "代练", "外挂"]
   },
   "ocr": {
     "enabled": true,
