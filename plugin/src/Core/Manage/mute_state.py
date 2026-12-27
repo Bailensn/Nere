@@ -2,7 +2,7 @@
 
 from nonebot.adapters.onebot.v11 import Bot
 
-from plugin.src.Core.ops import to_int
+from plugin.src.Core.Manage.ops import to_int
 
 
 def _timestamp(value) -> int:

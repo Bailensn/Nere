@@ -21,17 +21,17 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.log import logger
 
-from plugin.src.Core import journal
-from plugin.src.Core.forward import normalize
-from plugin.src.Core.guard import is_master
-from plugin.src.Core.remote import parse_remote
-from plugin.src.Core.workers import run_bounded
+from plugin.src.Core.Log import journal
+from plugin.src.Core.Common.forward import normalize
+from plugin.src.Core.Common.guard import is_master
+from plugin.src.Core.Common.remote import parse_remote
+from plugin.src.Core.Common.workers import run_bounded
 
 COMMAND = "查名片"
 DEBUG = "查名片调试"
 MAX_DEPTH = 8  # 嵌套转发最多展开几层，再深就改发该节点发送者的名片
 ANON_QQ = 1094950020  # QQ 匿名合并转发的占位号
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 DEBUG_DIR = ROOT / "log" / "forward_debug"
 DEBUG_LIMIT = 50 * 1024  # JSON 超过 50KB 就分段打包
 

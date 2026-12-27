@@ -8,7 +8,7 @@ import nonebot
 from nonebot.adapters.onebot.v11 import MessageSegment
 from nonebot.log import logger
 
-from plugin.src.Core import guard
+from plugin.src.Core.Common import guard
 
 _warned = False
 _names: dict[str, str] = {}

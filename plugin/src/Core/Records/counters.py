@@ -19,13 +19,13 @@ from nonebot.adapters.onebot.v11 import (
     PrivateMessageEvent,
 )
 
-from plugin.src.Core import journal
-from plugin.src.Core.forward import send_forward
-from plugin.src.Core.guard import is_master
-from plugin.src.Core.remote import parse_remote
-from plugin.src.Core.workers import run_bounded
+from plugin.src.Core.Log import journal
+from plugin.src.Core.Common.forward import send_forward
+from plugin.src.Core.Common.guard import is_master
+from plugin.src.Core.Common.remote import parse_remote
+from plugin.src.Core.Common.workers import run_bounded
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 DATA = ROOT / "data"
 
 DBS = (

@@ -8,7 +8,7 @@ from nonebot import on_message
 from nonebot.adapters.onebot.v11 import MessageEvent
 from nonebot.log import logger
 
-from plugin.src.Core import journal
+from plugin.src.Core.Log import journal
 
 try:
     import simdjson as _json
