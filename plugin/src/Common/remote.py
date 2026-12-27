@@ -4,7 +4,7 @@ import re
 
 from nonebot.adapters.onebot.v11 import PrivateMessageEvent
 
-from plugin.src.Core.Common.guard import is_master
+from plugin.src.Common.guard import is_master
 
 PREFIX = re.compile(r"在群\s*(\d+)\s*(.*)", re.S)
 

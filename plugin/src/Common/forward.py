@@ -2,8 +2,8 @@
 
 from typing import Any, AsyncIterator
 
-from plugin.src.Core.Log import journal
-from plugin.src.Core.Common.workers import run_bounded
+from plugin.src.Log import journal
+from plugin.src.Common.workers import run_bounded
 
 MAX_DEPTH = 3
 MAX_NODES = 200

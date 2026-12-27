@@ -24,16 +24,16 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.log import logger
 
-from plugin.src.Core.Log import journal
-from plugin.src.Core.Log.devlog import duration, log
-from plugin.src.Core.Common.guard import is_master
-from plugin.src.Core.Manage.mute_state import fetch_members, parse_members
-from plugin.src.Core.Common.names import fetch_name, sender_name
-from plugin.src.Core.Manage.ops import ops
-from plugin.src.Core.Common.remote import parse_remote
-from plugin.src.Core.Common.workers import run_bounded
+from plugin.src.Log import journal
+from plugin.src.Log.devlog import duration, log
+from plugin.src.Common.guard import is_master
+from plugin.src.Manage.mute_state import fetch_members, parse_members
+from plugin.src.Common.names import fetch_name, sender_name
+from plugin.src.Manage.ops import ops
+from plugin.src.Common.remote import parse_remote
+from plugin.src.Common.workers import run_bounded
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[3]
 DATA = ROOT / "data"
 DATA.mkdir(exist_ok=True)
 DB = DATA / "permanent_mute.db"

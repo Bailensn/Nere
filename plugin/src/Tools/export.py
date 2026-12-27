@@ -9,11 +9,11 @@ from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageEvent
 from nonebot.log import logger
 
-from plugin.src.Core.Log import journal
-from plugin.src.Core.Common.guard import MASTERS, is_master
-from plugin.src.Core.Common.workers import run_bounded
+from plugin.src.Log import journal
+from plugin.src.Common.guard import MASTERS, is_master
+from plugin.src.Common.workers import run_bounded
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[3]
 SOURCES = (ROOT / "data", ROOT / "log")
 OUT = ROOT / "log" / "exports"  # 导出文件放这里，打包时跳过，免得把上一次导出卷进去
 COMMAND = "导出数据"

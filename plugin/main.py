@@ -17,16 +17,16 @@ from plugin.src.BannedWords import bw
 from plugin.src.FileManage import fm
 from plugin.src.Flood import flood
 from plugin.src.LinkQRs import lqs
-from plugin.src.Core.Common.guard import MASTERS
-from plugin.src.Core.Common.workers import run_bounded
-from plugin.src.Core.Log import journal
-from plugin.src.Core.Log.dev import dev_group_id, notify_dev_report
-from plugin.src.Core.Manage import kick, mute_admin, permanent_mute, recall
-from plugin.src.Core.Records import archive, counters
-from plugin.src.Core.Tools import export
+from plugin.src.Common.guard import MASTERS
+from plugin.src.Common.workers import run_bounded
+from plugin.src.Log import journal
+from plugin.src.Log.dev import dev_group_id, notify_dev_report
+from plugin.src.Manage import kick, mute_admin, permanent_mute, recall
+from plugin.src.Records import archive, counters
+from plugin.src.Tools import export
 
 try:
-    from plugin.src.Core.Tools import cards
+    from plugin.src.Tools import cards
 except Exception:
     logger.exception("加载查名片模块失败，已跳过")
 

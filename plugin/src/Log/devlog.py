@@ -7,11 +7,11 @@ from pathlib import Path
 import nonebot
 from nonebot.log import logger
 
-from plugin.src.Core.Records import archive
-from plugin.src.Core.Log import journal
-from plugin.src.Core.Log.dev import dev_group_id, notify_dev, notify_dev_forward
+from plugin.src.Records import archive
+from plugin.src.Log import journal
+from plugin.src.Log.dev import dev_group_id, notify_dev, notify_dev_forward
 
-LOG = Path(__file__).resolve().parents[4] / "log"
+LOG = Path(__file__).resolve().parents[3] / "log"
 LOG.mkdir(exist_ok=True)
 
 KINDS = {"recall": "撤回", "kick": "踢出", "ban": "黑名单", "mute": "禁言"}
@@ -72,7 +72,7 @@ async def _parts(line: str, source, bot) -> list[str | bytes]:
         parts.append(f"内容:\n{content}")
     if source is not None and bot is not None:
         try:
-            from plugin.src.Core.Common import shot
+            from plugin.src.Common import shot
 
             result = await asyncio.wait_for(shot.capture(bot, source), CAPTURE_TIMEOUT)
         except Exception as exc:

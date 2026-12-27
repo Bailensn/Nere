@@ -8,7 +8,7 @@ from nonebot.adapters import Bot, Event
 from nonebot.log import logger
 from nonebot.message import event_postprocessor, event_preprocessor
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[3]
 DIR = ROOT / "log" / "daily"
 DIR.mkdir(parents=True, exist_ok=True)
 
