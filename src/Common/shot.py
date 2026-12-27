@@ -200,7 +200,7 @@ def _preview_text(segs) -> str:
         elif kind == "file":
             parts.append(f"[文件] {data.get('file_name') or data.get('name') or ''}".rstrip())
         elif kind in ("forward", "node"):
-            parts.append("[合并转发]")
+            parts.append("[聊天记录]")
     text = _clean("".join(parts)).replace("\n", " ").strip()
     return text if len(text) <= 80 else text[:79] + "…"
 
