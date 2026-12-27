@@ -29,9 +29,8 @@ description: 在本仓库（Nere，NoneBot2 + OneBot v11 群管理机器人）�
 
 ## 入口与加载
 
-- `bot.py`：`nonebot.init()`、注册 OneBot v11 适配器、加载 `plugin.main`、`nonebot.run()`。
-- `plugin/main.py`：加载各功能模块。
-- `plugin/src/`：各功能实现；通用模块按用途分 `Common/`、`Log/`、`Manage/`、`Records/`、`Tools/`。
+- `bot.py`：`nonebot.init()`、注册 OneBot v11 适配器、导入各功能模块、`nonebot.run()`。
+- `src/`：各功能实现与通用模块，按用途分 `Common/`、`Log/`、`Manage/`、`Records/`、`Tools/`。
 
 ## 数据与配置
 

@@ -14,12 +14,6 @@ dependencies = [
     "zxing-cpp>=3.2.2",
 ]
 
-[project.scripts]
-nere = "nere:main"
-
-[build-system]
-requires = ["uv_build>=0.13.14,<0.14.0"]
-build-backend = "uv_build"
-
 [tool.uv]
+package = false
 index = [{ url = "https://mirrors.ustc.edu.cn/pypi/simple", default = true }]
