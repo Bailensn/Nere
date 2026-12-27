@@ -14,7 +14,7 @@ from nonebot.log import logger
 from src.Records import counters
 from src.Log import journal
 from src.Log.dev import make_nodes
-from src.Common.forward import send_forward
+from src.Common.forward import normalize, send_forward
 from src.Common.guard import is_admin_or_owner, is_master
 from src.Common.workers import run_bounded
 
@@ -62,7 +62,8 @@ async def add(bot: Bot, text: str, parts, kind: str, at: int):
         return
     if not isinstance(resp, dict):
         resp = {}
-    ref = str(resp.get("message_id") or resp.get("forward_id") or resp.get("res_id") or "")
+    # 嵌套转发要用 forward_id（resId），message_id 只是短消息 id
+    ref = str(resp.get("forward_id") or resp.get("res_id") or resp.get("message_id") or "")
     if not ref:
         logger.warning(f"档案保存失败：群 {group_id} QQ {qq} {kind} 没有转发 id")
         return
@@ -86,6 +87,54 @@ def refs(qq: int) -> list[str]:
                 "SELECT ref FROM records WHERE qq = ? ORDER BY at, id", (qq,)
             )
         ]
+
+
+def _rows(qq: int) -> list[tuple[int, str, str]]:
+    with closing(_connect()) as db:
+        return [
+            (int(row_id), str(ref), str(message_id or ""))
+            for row_id, ref, message_id in db.execute(
+                "SELECT id, ref, message_id FROM records WHERE qq = ? ORDER BY at, id",
+                (qq,),
+            )
+        ]
+
+
+def _cq_forward_id(text: str) -> str:
+    match = re.search(r"\[CQ:forward(?:,([^\]]*))?\]", text)
+    for item in (match[1] if match else "").split(","):
+        key, _, value = item.partition("=")
+        if key == "id" and value:
+            return value
+    return ""
+
+
+async def _forward_ref(bot: Bot, row: tuple[int, str, str]) -> str:
+    """旧记录 ref 存成了短消息 id，用 get_msg 找回合并转发的 resId。"""
+    row_id, ref, message_id = row
+    if not ref or not message_id or ref != message_id:
+        return ref
+    try:
+        msg = await bot.call_api("get_msg", message_id=message_id)
+    except Exception:
+        return ref
+    if not isinstance(msg, dict):
+        return ref
+    resolved = _cq_forward_id(str(msg.get("raw_message") or ""))
+    if not resolved:
+        for segment in normalize(msg.get("message")):
+            if segment["type"] == "forward":
+                resolved = str(segment["data"].get("id") or "")
+                break
+    if not resolved or resolved == ref:
+        return ref
+    try:
+        with closing(_connect()) as db:
+            db.execute("UPDATE records SET ref = ? WHERE id = ?", (resolved, row_id))
+            db.commit()
+    except Exception:
+        pass
+    return resolved
 
 
 async def _call(bot: Bot, api: str, **params) -> dict:
@@ -176,7 +225,8 @@ async def _query(bot: Bot, event: MessageEvent, qq: int):
     group_id = getattr(event, "group_id", 0) or 0
     info = await _info(bot, qq, group_id)
     total = await asyncio.to_thread(counters.total, qq)
-    items = await asyncio.to_thread(refs, qq)
+    rows = await asyncio.to_thread(_rows, qq)
+    items = await run_bounded(rows, lambda row: _forward_ref(bot, row))
     if not items and not info and not total:
         await matcher.finish("查无此人或暂无档案")
     nodes = await _build(bot, qq, info, total, items)

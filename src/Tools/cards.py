@@ -170,7 +170,7 @@ async def _send_private(bot: Bot, nodes: list[dict]) -> tuple[bool, str]:
         return False, ""
     if not isinstance(resp, dict):
         return True, ""
-    ref = str(resp.get("message_id") or resp.get("forward_id") or resp.get("res_id") or "")
+    ref = str(resp.get("forward_id") or resp.get("res_id") or resp.get("message_id") or "")
     return True, ref
 
 

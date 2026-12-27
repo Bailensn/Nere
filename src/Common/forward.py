@@ -78,14 +78,14 @@ async def iter_forward(
                 yield nested
 
 
-def _wrapper(bot, page: int, message_id) -> dict:
+def _wrapper(bot, page: int, forward_id) -> dict:
     """外层转发里的一个节点：内容是指向该页合并转发的 forward。"""
     return {
         "type": "node",
         "data": {
             "user_id": str(bot.self_id),
             "nickname": f"第 {page} 页",
-            "content": [{"type": "forward", "data": {"id": str(message_id)}}],
+            "content": [{"type": "forward", "data": {"id": str(forward_id)}}],
         },
     }
 
@@ -114,8 +114,11 @@ async def send_forward(
     responses = await run_bounded(pages, send)
     ids = []
     for resp in responses:
-        mid = resp.get("message_id") if isinstance(resp, dict) else None
-        if mid is None:  # 拿不到全部 id 就套不了外层，分页已各自发出
+        if not isinstance(resp, dict):
             return
-        ids.append(mid)
+        # forward 段要用 forward_id / resId；message_id 是短消息 id
+        fid = resp.get("forward_id") or resp.get("res_id") or resp.get("message_id")
+        if fid is None:  # 拿不到全部 id 就套不了外层，分页已各自发出
+            return
+        ids.append(fid)
     await send([_wrapper(bot, i, m) for i, m in enumerate(ids, 1)])
