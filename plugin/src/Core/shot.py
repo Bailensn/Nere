@@ -1,4 +1,4 @@
-"""把违规原消息渲染成带头像的 QQ 群消息截图（PNG），供开发群日志附图。"""
+"""把违规原消息渲染成带头像的 QQ 群消息截图（PNG），供日志附图。"""
 
 import asyncio
 import base64
@@ -104,6 +104,11 @@ async def _avatar(qq: int) -> bytes | None:
             _AVATAR_CACHE.clear()
         _AVATAR_CACHE[qq] = (time.time(), raw)
     return raw
+
+
+async def avatar(qq: int) -> bytes | None:
+    """取 QQ 头像；失败返回 None。"""
+    return await _avatar(qq)
 
 
 async def _member(bot, group_id: int, qq: int) -> dict:

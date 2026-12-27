@@ -1,4 +1,4 @@
-"""统一日志：写 log/<kind>.log；撤回日志只写文件，其他通知开发群（合并转发）。"""
+"""统一日志：写 log/<kind>.log；非撤回日志存进档案并通知开发群（合并转发）。"""
 
 import asyncio
 from datetime import datetime
@@ -7,7 +7,7 @@ from pathlib import Path
 import nonebot
 from nonebot.log import logger
 
-from plugin.src.Core import journal
+from plugin.src.Core import archive, journal
 from plugin.src.Core.dev import dev_group_id, notify_dev, notify_dev_forward
 
 LOG = Path(__file__).resolve().parents[3] / "log"
@@ -62,7 +62,8 @@ def _content(source) -> str:
     return str(getter() or "") if callable(getter) else ""
 
 
-async def _send(line: str, source, bot):
+async def _parts(line: str, source, bot) -> list[str | bytes]:
+    """日志字段、原始消息文本、聊天截图和原图；没有原始消息时只有字段。"""
     global _shot_warned
     parts: list[str | bytes] = [line]
     content = _content(source)
@@ -76,23 +77,35 @@ async def _send(line: str, source, bot):
         except Exception as exc:
             if not _shot_warned:
                 _shot_warned = True
-                logger.warning(f"开发群日志截图生成失败：{exc}")
+                logger.warning(f"日志截图生成失败：{exc}")
             result = None
         if result:
             image, originals = result
             parts += [image, *originals]  # 聊天记录截图在前，原消息里的原图按顺序在后
         elif not _shot_warned:
             _shot_warned = True
-            logger.warning("开发群日志截图不可用，只发文本日志")
+            logger.warning("日志截图不可用，只发文本日志")
+    return parts
+
+
+async def _send(parts: list, bot):
     if await notify_dev_forward(parts, bot=bot):
         return
     # 合并转发发不出去时退回文本 + 图片分开
-    await notify_dev(line, bot=bot)
+    await notify_dev(parts[0], bot=bot)
     for part in parts[1:]:
         if isinstance(part, str):
             await notify_dev(part, bot=bot)
         else:
             await notify_dev("", bot=bot, image=part)
+
+
+async def _export(kind: str, when: datetime, text: str, line: str, source, bot):
+    parts = await _parts(line, source, bot)
+    jobs = [archive.add(bot, text, parts, kind, int(when.timestamp()))]
+    if dev_group_id():
+        jobs.append(_send(parts, bot))
+    await asyncio.gather(*jobs)
 
 
 def log(
@@ -109,12 +122,11 @@ def log(
     with (LOG / f"{kind}.log").open("a", encoding="utf-8") as f:
         f.write(f"{now:%Y-%m-%d %H:%M:%S} {text}\n")
     journal.log("操作", f"{KINDS.get(kind, kind)} {text}")
-    if kind == "recall" or not dev_group_id():
+    if kind == "recall":
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
     line = _block(now, kind, text, nickname, action, reason, counter)
-    bot = _bot_for(source) if source is not None else None
-    loop.create_task(_send(line, source, bot))
+    loop.create_task(_export(kind, now, text, line, source, _bot_for(source)))

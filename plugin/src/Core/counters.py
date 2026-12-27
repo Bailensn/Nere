@@ -81,6 +81,42 @@ def clear(group_id: int, qq: int | None = None) -> int:
     return removed
 
 
+def _tables(db: sqlite3.Connection) -> list[str]:
+    return [
+        str(name)
+        for (name,) in db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'group_%'"
+        )
+    ]
+
+
+def total(qq: int) -> int:
+    """所有群、所有功能的计数器总和。"""
+    found = 0
+    for _, path in DBS:
+        if not path.exists():
+            continue
+        with closing(sqlite3.connect(path)) as db:
+            for table in _tables(db):
+                row = db.execute(f"SELECT count FROM {table} WHERE qq = ?", (qq,)).fetchone()
+                if row:
+                    found += int(row[0])
+    return found
+
+
+def clear_person(qq: int) -> int:
+    """删除这个 QQ 在所有群、所有功能里的计数器，返回删除的行数。"""
+    removed = 0
+    for _, path in DBS:
+        if not path.exists():
+            continue
+        with closing(sqlite3.connect(path)) as db:
+            for table in _tables(db):
+                removed += db.execute(f"DELETE FROM {table} WHERE qq = ?", (qq,)).rowcount
+            db.commit()
+    return removed
+
+
 def node(qq: int, values: dict[str, int], name: str) -> dict:
     lines = [f"昵称：{name or '未知'}", f"QQ：{qq}"]
     lines += [f"{k} {v} 次" for k, v in values.items()]

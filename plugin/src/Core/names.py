@@ -1,8 +1,6 @@
-"""开发群日志用昵称：群名片优先，取不到再用 QQ 昵称。"""
+"""日志用昵称：群名片优先，取不到再用 QQ 昵称。"""
 
 from nonebot.adapters.onebot.v11 import Bot
-
-from plugin.src.Core.dev import dev_group_id
 
 
 def sender_name(sender) -> str:
@@ -22,9 +20,7 @@ def member_name(member) -> str:
 
 
 async def fetch_name(bot: Bot, group_id: int, qq: int) -> str:
-    """未配置开发群时不请求接口，避免为不发送的日志增加调用。"""
-    if not dev_group_id():
-        return ""
+    """按群成员信息取昵称，取不到再查陌生人信息。"""
     try:
         info = await bot.get_group_member_info(group_id=group_id, user_id=qq, no_cache=True)
     except TypeError:

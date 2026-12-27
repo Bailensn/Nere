@@ -115,6 +115,14 @@ def take_group(group_id: int) -> dict[int, int]:
     return {int(qq): int(last_at) for qq, last_at in rows}
 
 
+def clear(qq: int) -> list[int]:
+    """删除这个 QQ 在所有群的永久禁言记录，返回涉及的群。"""
+    with _connect() as db:
+        rows = db.execute("SELECT group_id FROM mutes WHERE qq = ?", (qq,)).fetchall()
+        db.execute("DELETE FROM mutes WHERE qq = ?", (qq,))
+    return [int(group_id) for (group_id,) in rows]
+
+
 async def set_permanent(bot: Bot, group_id: int, qq: int, nickname: str = "") -> bool:
     """禁言 30 天、记录续期时间并后台撤回该人消息；禁言失败返回 False。"""
     if not await ops.mute(bot, group_id, qq, MUTE, force=True):

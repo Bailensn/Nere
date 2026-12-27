@@ -18,6 +18,7 @@ from plugin.src.FileManage import fm
 from plugin.src.Flood import flood
 from plugin.src.LinkQRs import lqs
 from plugin.src.Core import (
+    archive,
     counters,
     export,
     journal,

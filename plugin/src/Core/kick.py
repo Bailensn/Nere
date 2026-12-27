@@ -66,6 +66,11 @@ def is_banned(qq: int) -> bool:
         return bool(db.execute("SELECT 1 FROM bans WHERE qq = ?", (qq,)).fetchone())
 
 
+def unban(qq: int) -> bool:
+    with _connect() as db:
+        return bool(db.execute("DELETE FROM bans WHERE qq = ?", (qq,)).rowcount)
+
+
 async def group_jobs() -> list[tuple]:
     bots = list(nonebot.get_bots().values())
     seen: set[int] = set()

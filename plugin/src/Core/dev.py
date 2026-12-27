@@ -124,6 +124,11 @@ async def _send_forward(bot, target: int, nodes: list[dict]) -> bool:
     return True
 
 
+async def make_nodes(parts, bot) -> list[dict]:
+    """把多段内容做成机器人自己的合并转发节点。"""
+    return _nodes(parts, bot, await _bot_name(bot))
+
+
 async def notify_dev_forward(parts: list[str | bytes | Path], *, bot=None) -> bool:
     """把多段内容（文本、图片字节或文件）放进一条合并转发发到开发群；失败返回 False。"""
     target = dev_group_id()
@@ -132,8 +137,7 @@ async def notify_dev_forward(parts: list[str | bytes | Path], *, bot=None) -> bo
     bot = _target(bot, target)
     if bot is None:
         return False
-    name = await _bot_name(bot)
-    return await _send_forward(bot, target, _nodes(parts, bot, name))
+    return await _send_forward(bot, target, await make_nodes(parts, bot))
 
 
 async def notify_dev_report(text: str, path: Path, *, bot=None) -> bool:
