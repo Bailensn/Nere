@@ -22,6 +22,7 @@ from src.AutoSend import autosend
 from src.BannedWords import bw
 from src.FileManage import fm
 from src.Flood import flood
+from src.GroupCards import gc
 from src.LinkQRs import lqs
 from src.Common.guard import MASTERS
 from src.Common.workers import run_bounded

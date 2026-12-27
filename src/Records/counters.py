@@ -1,4 +1,4 @@
-"""主人发送「查看计数器」时，把本群每人的违禁词 / 群文件 / 链接 / 刷屏计数以聊天记录转发发送；
+"""主人发送「查看计数器」时，把本群每人的违禁词 / 群文件 / 链接 / 刷屏 / 群卡片计数以聊天记录转发发送；
 私聊发送「在群<群号>查看计数器」则查看目标群，结果私聊发回。
 
 节点带昵称与 QQ 号，按总次数从大到小；100 人一条合并转发，超过 100 人时把各条转发再套进一条转发。
@@ -33,6 +33,7 @@ DBS = (
     ("群文件", DATA / "file_counter.db"),
     ("链接", DATA / "linkqr_counter.db"),
     ("刷屏", DATA / "flood_counter.db"),
+    ("群卡片", DATA / "groupcard_counter.db"),
 )
 COMMAND = "查看计数器"
 CLEAR = "清空计数器"
@@ -64,7 +65,7 @@ def counts(group_id: int) -> dict[int, dict[str, int]]:
 
 
 def clear(group_id: int, qq: int | None = None) -> int:
-    """删除本群三类计数器里该人的记录（qq 为 None 时删全部），返回删除的行数。"""
+    """删除本群各类计数器里该人的记录（qq 为 None 时删全部），返回删除的行数。"""
     table = f"group_{group_id}"
     removed = 0
     for _, path in DBS:
