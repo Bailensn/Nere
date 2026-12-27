@@ -137,6 +137,10 @@ async def _forward_ref(bot: Bot, row: tuple[int, str, str]) -> str:
     return resolved
 
 
+async def _resolved(bot: Bot, row: tuple[int, str, str]) -> tuple[str, str]:
+    return await _forward_ref(bot, row), row[2]
+
+
 async def _call(bot: Bot, api: str, **params) -> dict:
     """先带 no_cache 调一次，失败再试不带。"""
     for extra in ({"no_cache": True}, {}):
@@ -195,7 +199,41 @@ def _node(qq: int, name: str, content: list[dict]) -> dict:
     }
 
 
-async def _build(bot: Bot, qq: int, info: dict, total: int, items: list[str]) -> list[dict]:
+async def _inner(bot: Bot, ref: str) -> list[dict] | None:
+    """取回私聊里这条内置转发的节点，供外层直接嵌成真正的内层合并转发。"""
+    try:
+        resp = await bot.call_api("get_forward_msg", id=ref)
+    except Exception:
+        return None
+    messages = resp.get("messages") if isinstance(resp, dict) else resp
+    nodes = []
+    for message in messages or []:
+        if not isinstance(message, dict):
+            continue
+        sender = message.get("sender")
+        sender = sender if isinstance(sender, dict) else {}
+        content = message.get("content")
+        if content is None:
+            content = message.get("message")
+        if isinstance(content, dict):
+            content = [content]
+        content = normalize(content)
+        if not content:
+            continue
+        data = {
+            "user_id": str(sender.get("user_id") or bot.self_id),
+            "nickname": str(sender.get("nickname") or ""),
+            "content": content,
+        }
+        if message.get("time") is not None:
+            data["time"] = message.get("time")
+        nodes.append({"type": "node", "data": data})
+    return nodes or None
+
+
+async def _build(
+    bot: Bot, qq: int, info: dict, total: int, items: list[tuple[str, str]]
+) -> list[dict]:
     name = _name(info, qq)
     text = "\n".join(
         [
@@ -213,10 +251,23 @@ async def _build(bot: Bot, qq: int, info: dict, total: int, items: list[str]) ->
             [await _avatar(qq), {"type": "text", "data": {"text": text}}],
         )
     ]
-    nodes += [
-        _node(qq, name, [{"type": "forward", "data": {"id": ref}}])
-        for ref in items
-    ]
+    inners = await run_bounded(items, lambda item: _inner(bot, item[0]))
+    for (ref, message_id), inner in zip(items, inners):
+        if inner:
+            nodes.append(_node(qq, name, inner))
+        elif message_id:
+            nodes.append(
+                {
+                    "type": "node",
+                    "data": {
+                        "id": str(message_id),
+                        "user_id": str(qq),
+                        "nickname": name,
+                    },
+                }
+            )
+        else:
+            nodes.append(_node(qq, name, [{"type": "forward", "data": {"id": ref}}]))
     return nodes
 
 
@@ -226,7 +277,7 @@ async def _query(bot: Bot, event: MessageEvent, qq: int):
     info = await _info(bot, qq, group_id)
     total = await asyncio.to_thread(counters.total, qq)
     rows = await asyncio.to_thread(_rows, qq)
-    items = await run_bounded(rows, lambda row: _forward_ref(bot, row))
+    items = await run_bounded(rows, lambda row: _resolved(bot, row))
     if not items and not info and not total:
         await matcher.finish("查无此人或暂无档案")
     nodes = await _build(bot, qq, info, total, items)
