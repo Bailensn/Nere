@@ -21,7 +21,6 @@ ROOT = Path(__file__).resolve().parents[3]
 DATA = ROOT / "data"
 DATA.mkdir(exist_ok=True)
 DB = DATA / "archive.db"
-LOG = ROOT / "log"
 AVATAR = "https://q.qlogo.cn/g?b=qq&nk={}&s=640"
 QUERY = re.compile(r"查\s*(\d+)")
 CLEAR = re.compile(r"清空\s*(\d+)")
@@ -190,33 +189,6 @@ async def _query(bot: Bot, event: MessageEvent, qq: int):
     await matcher.finish()
 
 
-def _clean_logs(qq: int) -> int:
-    """删掉 log/ 下操作日志里这个 QQ 的记录，返回删除行数。"""
-    target = str(qq)
-    removed = 0
-    if not LOG.exists():
-        return 0
-    for path in LOG.glob("*.log"):
-        try:
-            lines = path.read_text("utf-8").splitlines()
-        except Exception:
-            continue
-        kept = []
-        for line in lines:
-            fields = line.split(maxsplit=4)
-            if len(fields) >= 4 and fields[3] == target:
-                removed += 1
-            else:
-                kept.append(line)
-        if len(kept) == len(lines):
-            continue
-        try:
-            path.write_text("\n".join(kept) + ("\n" if kept else ""), "utf-8")
-        except Exception:
-            continue
-    return removed
-
-
 async def _clear_records(bot: Bot, qq: int) -> tuple[int, int]:
     with closing(_connect()) as db:
         rows = db.execute(
@@ -247,8 +219,7 @@ async def _clear(bot: Bot, event: MessageEvent, qq: int):
 
     unbanned = await asyncio.to_thread(kick.unban, qq)
     mutes = await asyncio.to_thread(permanent_mute.clear, qq)
-    lines = await asyncio.to_thread(_clean_logs, qq)
-    if not (count or removed or unbanned or mutes or lines):
+    if not (count or removed or unbanned or mutes):
         await matcher.finish(f"QQ {qq} 没有可清空的数据")
     report = [
         f"已清空 QQ {qq}",
@@ -256,7 +227,6 @@ async def _clear(bot: Bot, event: MessageEvent, qq: int):
         f"计数器: {removed} 条",
         f"全群拉黑: {'已清除' if unbanned else '无记录'}",
         f"永久禁言: {len(mutes)} 个群" if mutes else "永久禁言: 无记录",
-        f"操作日志: {lines} 行",
     ]
     await matcher.finish("\n".join(report))
 
