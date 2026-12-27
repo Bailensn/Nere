@@ -115,13 +115,17 @@ def _nodes(parts, bot, name: str) -> list[dict]:
     ]
 
 
-async def _send_forward(bot, target: int, nodes: list[dict]) -> bool:
+async def _forward(bot, target: int, nodes: list[dict]) -> dict | None:
     try:
-        await bot.send_group_forward_msg(group_id=target, messages=nodes)
+        resp = await bot.send_group_forward_msg(group_id=target, messages=nodes)
     except Exception as exc:
         logger.warning(f"开发群 {target} 合并转发发送失败：{exc}")
-        return False
-    return True
+        return None
+    return resp if isinstance(resp, dict) else {}
+
+
+async def _send_forward(bot, target: int, nodes: list[dict]) -> bool:
+    return await _forward(bot, target, nodes) is not None
 
 
 async def make_nodes(parts, bot) -> list[dict]:
@@ -129,15 +133,15 @@ async def make_nodes(parts, bot) -> list[dict]:
     return _nodes(parts, bot, await _bot_name(bot))
 
 
-async def notify_dev_forward(parts: list[str | bytes | Path], *, bot=None) -> bool:
-    """把多段内容（文本、图片字节或文件）放进一条合并转发发到开发群；失败返回 False。"""
+async def send_dev_forward(parts: list[str | bytes | Path], *, bot=None) -> dict | None:
+    """发到开发群的合并转发；未配置或失败返回 None，成功返回接口结果。"""
     target = dev_group_id()
     if not target:
-        return False
+        return None
     bot = _target(bot, target)
     if bot is None:
-        return False
-    return await _send_forward(bot, target, await make_nodes(parts, bot))
+        return None
+    return await _forward(bot, target, await make_nodes(parts, bot))
 
 
 async def notify_dev_report(text: str, path: Path, *, bot=None) -> bool:

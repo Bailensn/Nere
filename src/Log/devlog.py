@@ -9,7 +9,7 @@ from nonebot.log import logger
 
 from src.Records import archive
 from src.Log import journal
-from src.Log.dev import dev_group_id, notify_dev, notify_dev_forward
+from src.Log.dev import dev_group_id, notify_dev, send_dev_forward
 
 LOG = Path(__file__).resolve().parents[2] / "log"
 LOG.mkdir(exist_ok=True)
@@ -90,8 +90,9 @@ async def _parts(line: str, source, bot) -> list[str | bytes]:
 
 
 async def _send(parts: list, bot):
-    if await notify_dev_forward(parts, bot=bot):
-        return
+    resp = await send_dev_forward(parts, bot=bot)
+    if resp is not None:
+        return resp
     # 合并转发发不出去时退回文本 + 图片分开
     await notify_dev(parts[0], bot=bot)
     for part in parts[1:]:
@@ -99,14 +100,13 @@ async def _send(parts: list, bot):
             await notify_dev(part, bot=bot)
         else:
             await notify_dev("", bot=bot, image=part)
+    return None
 
 
 async def _export(kind: str, when: datetime, text: str, line: str, source, bot):
     parts = await _parts(line, source, bot)
-    jobs = [archive.add(bot, text, parts, kind, int(when.timestamp()))]
-    if dev_group_id():
-        jobs.append(_send(parts, bot))
-    await asyncio.gather(*jobs)
+    dev = await _send(parts, bot) if dev_group_id() else None
+    await archive.add(bot, text, parts, kind, int(when.timestamp()), dev=dev)
 
 
 def log(

@@ -35,8 +35,13 @@ def _connect() -> sqlite3.Connection:
         "CREATE TABLE IF NOT EXISTS records ("
         "id INTEGER PRIMARY KEY AUTOINCREMENT, qq INTEGER NOT NULL, "
         "group_id INTEGER NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, "
-        "ref TEXT NOT NULL, message_id TEXT)"
+        "ref TEXT NOT NULL, message_id TEXT, dev_ref TEXT, dev_message_id TEXT)"
     )
+    columns = {row[1] for row in db.execute("PRAGMA table_info(records)")}
+    for name in ("dev_ref", "dev_message_id"):
+        if name not in columns:
+            db.execute(f"ALTER TABLE records ADD COLUMN {name} TEXT")
+    db.commit()
     return db
 
 
@@ -48,8 +53,8 @@ def _target(text: str) -> tuple[int, int]:
     return 0, 0
 
 
-async def add(bot: Bot, text: str, parts, kind: str, at: int):
-    """把一条日志导出建成合并转发存进机器人私聊，记下消息引用供查询。"""
+async def add(bot: Bot, text: str, parts, kind: str, at: int, dev: dict | None = None):
+    """把一条日志导出存进机器人私聊，并记下开发群 / 私聊两份转发引用。"""
     group_id, qq = _target(text)
     if bot is None or qq <= 0:
         return
@@ -67,12 +72,26 @@ async def add(bot: Bot, text: str, parts, kind: str, at: int):
     if not ref:
         logger.warning(f"档案保存失败：群 {group_id} QQ {qq} {kind} 没有转发 id")
         return
+    dev = dev if isinstance(dev, dict) else {}
+    dev_ref = str(
+        dev.get("forward_id") or dev.get("res_id") or dev.get("message_id") or ""
+    )
     try:
         with closing(_connect()) as db:
             db.execute(
-                "INSERT INTO records (qq, group_id, kind, at, ref, message_id) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (qq, group_id, kind, at, ref, str(resp.get("message_id") or "")),
+                "INSERT INTO records "
+                "(qq, group_id, kind, at, ref, message_id, dev_ref, dev_message_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    qq,
+                    group_id,
+                    kind,
+                    at,
+                    ref,
+                    str(resp.get("message_id") or ""),
+                    dev_ref,
+                    str(dev.get("message_id") or ""),
+                ),
             )
             db.commit()
     except Exception as exc:
@@ -89,15 +108,24 @@ def refs(qq: int) -> list[str]:
         ]
 
 
-def _rows(qq: int) -> list[tuple[int, str, str]]:
+def _rows(qq: int) -> list[tuple[int, str, str, str, str]]:
     with closing(_connect()) as db:
-        return [
-            (int(row_id), str(ref), str(message_id or ""))
-            for row_id, ref, message_id in db.execute(
-                "SELECT id, ref, message_id FROM records WHERE qq = ? ORDER BY at, id",
-                (qq,),
+        rows = []
+        for row_id, ref, message_id, dev_ref, dev_message_id in db.execute(
+            "SELECT id, ref, message_id, dev_ref, dev_message_id "
+            "FROM records WHERE qq = ? ORDER BY at, id",
+            (qq,),
+        ):
+            rows.append(
+                (
+                    int(row_id),
+                    str(ref),
+                    str(message_id or ""),
+                    str(dev_ref or ""),
+                    str(dev_message_id or ""),
+                )
             )
-        ]
+        return rows
 
 
 def _cq_forward_id(text: str) -> str:
@@ -109,9 +137,9 @@ def _cq_forward_id(text: str) -> str:
     return ""
 
 
-async def _forward_ref(bot: Bot, row: tuple[int, str, str]) -> str:
+async def _forward_ref(bot: Bot, row: tuple[int, str, str, str, str]) -> str:
     """旧记录 ref 存成了短消息 id，用 get_msg 找回合并转发的 resId。"""
-    row_id, ref, message_id = row
+    row_id, ref, message_id = row[:3]
     if not ref or not message_id or ref != message_id:
         return ref
     try:
@@ -137,8 +165,15 @@ async def _forward_ref(bot: Bot, row: tuple[int, str, str]) -> str:
     return resolved
 
 
-async def _resolved(bot: Bot, row: tuple[int, str, str]) -> tuple[str, str]:
-    return await _forward_ref(bot, row), row[2]
+async def _resolved(
+    bot: Bot, row: tuple[int, str, str, str, str]
+) -> tuple[str, str, str, str]:
+    return (
+        row[3],
+        row[4],
+        await _forward_ref(bot, row),
+        row[2],
+    )
 
 
 async def _call(bot: Bot, api: str, **params) -> dict:
@@ -199,40 +234,45 @@ def _node(qq: int, name: str, content: list[dict]) -> dict:
     }
 
 
-async def _inner(bot: Bot, ref: str) -> list[dict] | None:
-    """取回私聊里这条内置转发的节点，供外层直接嵌成真正的内层合并转发。"""
-    try:
-        resp = await bot.call_api("get_forward_msg", id=ref)
-    except Exception:
-        return None
-    messages = resp.get("messages") if isinstance(resp, dict) else resp
-    nodes = []
-    for message in messages or []:
-        if not isinstance(message, dict):
+async def _inner(bot: Bot, refs: list[str]) -> list[dict] | None:
+    """优先取开发群里的这条合并转发，取不到再取私聊里的。"""
+    for ref in refs:
+        if not ref:
             continue
-        sender = message.get("sender")
-        sender = sender if isinstance(sender, dict) else {}
-        content = message.get("content")
-        if content is None:
-            content = message.get("message")
-        if isinstance(content, dict):
-            content = [content]
-        content = normalize(content)
-        if not content:
+        try:
+            resp = await bot.call_api("get_forward_msg", id=ref)
+        except Exception:
             continue
-        data = {
-            "user_id": str(sender.get("user_id") or bot.self_id),
-            "nickname": str(sender.get("nickname") or ""),
-            "content": content,
-        }
-        if message.get("time") is not None:
-            data["time"] = message.get("time")
-        nodes.append({"type": "node", "data": data})
-    return nodes or None
+        messages = resp.get("messages") if isinstance(resp, dict) else resp
+        nodes = []
+        for message in messages or []:
+            if not isinstance(message, dict):
+                continue
+            sender = message.get("sender")
+            sender = sender if isinstance(sender, dict) else {}
+            content = message.get("content")
+            if content is None:
+                content = message.get("message")
+            if isinstance(content, dict):
+                content = [content]
+            content = normalize(content)
+            if not content:
+                continue
+            data = {
+                "user_id": str(sender.get("user_id") or bot.self_id),
+                "nickname": str(sender.get("nickname") or ""),
+                "content": content,
+            }
+            if message.get("time") is not None:
+                data["time"] = message.get("time")
+            nodes.append({"type": "node", "data": data})
+        if nodes:
+            return nodes
+    return None
 
 
 async def _build(
-    bot: Bot, qq: int, info: dict, total: int, items: list[tuple[str, str]]
+    bot: Bot, qq: int, info: dict, total: int, items: list[tuple[str, str, str, str]]
 ) -> list[dict]:
     name = _name(info, qq)
     text = "\n".join(
@@ -251,23 +291,31 @@ async def _build(
             [await _avatar(qq), {"type": "text", "data": {"text": text}}],
         )
     ]
-    inners = await run_bounded(items, lambda item: _inner(bot, item[0]))
-    for (ref, message_id), inner in zip(items, inners):
+    inners = await run_bounded(
+        items, lambda item: _inner(bot, [item[0], item[2]])
+    )
+    for (dev_ref, dev_message_id, ref, message_id), inner in zip(items, inners):
         if inner:
             nodes.append(_node(qq, name, inner))
-        elif message_id:
+        elif dev_message_id or message_id:
             nodes.append(
                 {
                     "type": "node",
                     "data": {
-                        "id": str(message_id),
+                        "id": str(dev_message_id or message_id),
                         "user_id": str(qq),
                         "nickname": name,
                     },
                 }
             )
         else:
-            nodes.append(_node(qq, name, [{"type": "forward", "data": {"id": ref}}]))
+            nodes.append(
+                _node(
+                    qq,
+                    name,
+                    [{"type": "forward", "data": {"id": dev_ref or ref}}],
+                )
+            )
     return nodes
 
 
@@ -291,31 +339,36 @@ async def _query(bot: Bot, event: MessageEvent, qq: int):
     await matcher.finish()
 
 
-async def _clear_records(bot: Bot, qq: int) -> tuple[int, int]:
+async def _clear_records(bot: Bot, qq: int) -> tuple[int, int, int]:
     with closing(_connect()) as db:
         rows = db.execute(
-            "SELECT message_id, ref FROM records WHERE qq = ?", (qq,)
+            "SELECT message_id, ref, dev_message_id, dev_ref FROM records WHERE qq = ?",
+            (qq,),
         ).fetchall()
         db.execute("DELETE FROM records WHERE qq = ?", (qq,))
         db.commit()
 
-    async def recall(row) -> bool:
-        target = str(row[0] or row[1] or "")
-        if not target:
-            return False
+    targets: list[str] = []
+    for message_id, ref, dev_message_id, dev_ref in rows:
+        for target in (dev_message_id or dev_ref, message_id or ref):
+            target = str(target or "")
+            if target and target not in targets:
+                targets.append(target)
+
+    async def recall(target: str) -> bool:
         try:
             await bot.call_api("delete_msg", message_id=target)
             return True
         except Exception:
             return False
 
-    removed = sum(await run_bounded(rows, recall))
-    return len(rows), len(rows) - removed
+    removed = sum(await run_bounded(targets, recall))
+    return len(rows), len(targets), len(targets) - removed
 
 
 async def _clear(bot: Bot, event: MessageEvent, qq: int):
     journal.trigger(event, "清空档案", f"QQ {qq}")
-    count, failed = await _clear_records(bot, qq)
+    count, attempted, failed = await _clear_records(bot, qq)
     removed = await asyncio.to_thread(counters.clear_person, qq)
     from src.Manage import kick, permanent_mute
 
@@ -325,7 +378,7 @@ async def _clear(bot: Bot, event: MessageEvent, qq: int):
         await matcher.finish(f"QQ {qq} 没有可清空的数据")
     report = [
         f"已清空 QQ {qq}",
-        f"档案: {count} 条（导出消息撤回 {count - failed} 条，未能撤回 {failed} 条）",
+        f"档案: {count} 条（导出消息撤回 {attempted - failed} 条，未能撤回 {failed} 条）",
         f"计数器: {removed} 条",
         f"全群拉黑: {'已清除' if unbanned else '无记录'}",
         f"永久禁言: {len(mutes)} 个群" if mutes else "永久禁言: 无记录",
