@@ -7,7 +7,7 @@
 
 踢出 / 踢黑 / 永久禁言后，后台只遍历目标群的历史，撤回这个人发过的全部消息。
 
-自动踢出 / 踢黑后会再确认目标已离群，并在群里 @ 所有主人。
+自动踢出 / 踢黑后会再确认目标已离群，并只私聊主人通知，不在群里公开。
 
 调接口失败（比如 bot 不是管理员、目标已不在群）只返回 False，不抛异常，事件继续处理。
 """
@@ -105,7 +105,7 @@ class Ops:
             return False
         self.purge(bot, group_id, user_id, "踢出")
         if announce:
-            await self._confirm_mention(bot, group_id, user_id, "踢出")
+            await self._confirm_notify(bot, group_id, user_id, "踢出")
         return True
 
     async def ban(
@@ -119,11 +119,11 @@ class Ops:
             return False
         self.purge(bot, group_id, user_id, "踢黑")
         if announce:
-            await self._confirm_mention(bot, group_id, user_id, "踢黑")
+            await self._confirm_notify(bot, group_id, user_id, "踢黑")
         return True
 
-    async def _confirm_mention(self, bot: Bot, group_id: int, user_id: int, action: str):
-        """确认目标已不在群，再在群里 @ 所有主人。"""
+    async def _confirm_notify(self, bot: Bot, group_id: int, user_id: int, action: str):
+        """确认目标已不在群，再私聊主人。"""
         masters = [str(qq).strip() for qq in guard.MASTERS if str(qq).strip()]
         if not masters:
             return
@@ -143,14 +143,14 @@ class Ops:
             for member in members
         ):
             return
-        mentions = " ".join(f"[CQ:at,qq={qq}]" for qq in masters)
-        try:
-            await bot.send_group_msg(
-                group_id=group_id,
-                message=f"{mentions} QQ {user_id} 已被{action}本群",
-            )
-        except Exception as exc:
-            logger.warning(f"群 {group_id} @主人 通知发送失败：{exc}")
+        for qq in masters:
+            try:
+                await bot.send_private_msg(
+                    user_id=int(qq),
+                    message=f"群 {group_id}：QQ {user_id} 已被{action}本群",
+                )
+            except Exception as exc:
+                logger.warning(f"群 {group_id} 通知主人 {qq} 失败：{exc}")
 
     def purge(self, bot: Bot, group_id: int, user_id: int, action: str):
         """踢出 / 踢黑 / 永久禁言后在后台撤回这个人在目标群的历史消息，不阻塞事件处理。"""
