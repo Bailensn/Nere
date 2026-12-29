@@ -7,7 +7,7 @@
 
 踢出 / 踢黑 / 永久禁言后，后台只遍历目标群的历史，撤回这个人发过的全部消息。
 
-自动踢出 / 踢黑后会再确认目标已离群，并把结果发到开发群，不私聊主人。
+自动踢出 / 踢黑后会再确认目标已离群，结果发开发群；没配置开发群时私聊主人。
 
 调接口失败（比如 bot 不是管理员、目标已不在群）只返回 False，不抛异常，事件继续处理。
 """
@@ -18,8 +18,9 @@ import time
 from nonebot.adapters.onebot.v11 import Bot
 from nonebot.log import logger
 
+from src.Common import guard
 from src.Log import journal
-from src.Log.dev import notify_dev
+from src.Log.dev import dev_group_id, notify_dev
 from src.Log.devlog import log
 from src.Common.workers import WORKERS, run_bounded
 
@@ -123,7 +124,7 @@ class Ops:
         return True
 
     async def _confirm_notify(self, bot: Bot, group_id: int, user_id: int, action: str):
-        """确认目标已不在群，再发开发群。"""
+        """确认目标已不在群，结果发开发群，没配置时私聊主人。"""
         try:
             members = await bot.get_group_member_list(group_id=group_id, no_cache=True)
         except TypeError:
@@ -140,10 +141,15 @@ class Ops:
             for member in members
         ):
             return
-        await notify_dev(
-            f"群 {group_id}：QQ {user_id} 已被{action}本群",
-            bot=bot,
-        )
+        message = f"群 {group_id}：QQ {user_id} 已被{action}本群"
+        if dev_group_id():
+            await notify_dev(message, bot=bot)
+            return
+        for master in guard.MASTERS:
+            try:
+                await bot.send_private_msg(user_id=int(master), message=message)
+            except Exception as exc:
+                logger.warning(f"群 {group_id} 通知主人 {master} 失败：{exc}")
 
     def purge(self, bot: Bot, group_id: int, user_id: int, action: str):
         """踢出 / 踢黑 / 永久禁言后在后台撤回这个人在目标群的历史消息，不阻塞事件处理。"""
