@@ -21,8 +21,13 @@ _shot_warned = False
 
 def duration(seconds: int) -> str:
     for unit, size in (("天", 86400), ("小时", 3600), ("分钟", 60)):
-        if seconds >= size and seconds % size == 0:
+        if seconds < size:
+            continue
+        if seconds % size == 0:
             return f"{seconds // size}{unit}"
+        tenths, rest = divmod(seconds * 10, size)
+        if rest == 0:
+            return f"{tenths // 10}.{tenths % 10}{unit}"
     return f"{seconds}秒"
 
 

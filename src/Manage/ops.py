@@ -2,7 +2,7 @@
 
 所有功能都走这个类，冷却也只在这里配一次：
 撤回 / 删文件 / 解禁不受限；禁言 / 踢出 / 踢黑 按（群, QQ）计 15 秒冷却，同一群里同一个 QQ
-冷却内多的直接忽略，不同 QQ、不同群互不影响；永久禁言设置 / 续期 / 手动解禁重禁 / 手动踢出 / 手动踢黑
+冷却内多的直接忽略，不同 QQ、不同群互不影响；手动禁言 / 永久禁言设置 / 续期 / 手动解禁重禁 / 手动踢出 / 手动踢黑
 用 force 完全绕过冷却，既不检查也不占用。
 
 踢出 / 踢黑 / 永久禁言后，后台只遍历目标群的历史，撤回这个人发过的全部消息。
@@ -78,7 +78,7 @@ class Ops:
     async def mute(
         self, bot: Bot, group_id: int, user_id: int, duration: int, *, force: bool = False
     ) -> bool:
-        """force=True 用于永久禁言设置 / 续期 / 手动解禁重禁，完全绕过冷却。"""
+        """force=True 用于手动禁言 / 永久禁言设置 / 续期 / 手动解禁重禁，完全绕过冷却。"""
         if not self._take(group_id, user_id, force):
             return False
         try:

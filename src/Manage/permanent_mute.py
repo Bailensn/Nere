@@ -1,9 +1,10 @@
-"""永久禁言：主人回复群消息发送「永久禁言」，或私聊发送「在群<群号>禁言<QQ>」/「在群<群号>永久禁言<QQ>」，
-禁言该人 30 天并后台撤回其在目标群的全部消息。
+"""禁言：群内回复「禁言[<时间>]」或发送「禁言<QQ|@QQ>[ <时间>]」，时间支持秒/天/周/月
+（可带小数，单次最长 30 天），省略为永久禁言；主人私聊可发送「在群<群号>禁言<QQ>[ <时间>]」。
 
-设置记录存在 data/permanent_mute.db；每 20 天自动再禁言 30 天，失败、重启或 Bot
-离线后会在后续检查 / 重连时补上；被外部手动解禁时立即重新禁言 30 天，离线、漏通知
-或重禁失败则由后台对账补禁。永久禁言设置仅限主人使用。
+限时禁言群主 / 管理员 / 主人可用，永久禁言仅主人可用。永久禁言会禁言 30 天并后台撤回
+该人在目标群的全部消息，记录存在 data/permanent_mute.db；每 20 天自动再禁言 30 天，
+失败、重启或 Bot 离线后会在后续检查 / 重连时补上；被外部手动解禁时立即重新禁言 30 天，
+离线、漏通知或重禁失败则由后台对账补禁。
 """
 
 import asyncio
@@ -11,6 +12,7 @@ import re
 import sqlite3
 import time
 from contextlib import suppress
+from decimal import Decimal, ROUND_CEILING
 from pathlib import Path
 
 import nonebot
@@ -26,7 +28,7 @@ from nonebot.log import logger
 
 from src.Log import journal
 from src.Log.devlog import duration, log
-from src.Common.guard import is_master
+from src.Common.guard import is_admin_or_owner, is_master
 from src.Manage.mute_state import fetch_members, parse_members
 from src.Common.names import fetch_name, sender_name
 from src.Manage.ops import ops
@@ -42,7 +44,10 @@ MUTE = 30 * 24 * 3600  # 每次禁言 30 天
 RENEW = 20 * 24 * 3600  # 每隔 20 天续期
 TICK = 3600  # 秒：没有 Bot 重连时，后台最多隔多久检查一次到期记录
 COMMAND = "永久禁言"
-PRIVATE_COMMAND = re.compile(rf"(?:{COMMAND}|禁言)\s*(\d+)")
+MUTE_COMMAND = "禁言"
+UNITS = {"秒": 1, "天": 86400, "周": 604800, "月": 2592000}
+TIME = re.compile(r"(\d+(?:\.\d+)?)\s*(秒|天|周|月)?")
+TARGET = re.compile(r"@?\s*(\d+)(?:\s+(.+))?", re.S)
 
 matcher = on_message()
 notice_matcher = on_notice()
@@ -304,47 +309,170 @@ async def _stop():
             await task
 
 
+def _command_text(event) -> str:
+    parts = []
+    for segment in getattr(event, "message", None) or []:
+        kind = getattr(segment, "type", "")
+        data = getattr(segment, "data", {}) or {}
+        if kind == "text":
+            parts.append(str(data.get("text", "")))
+        elif kind == "at":
+            qq = str(data.get("qq", "")).strip()
+            if qq:
+                parts.append("@" + qq)
+    return "".join(parts).strip() if parts else event.get_plaintext().strip()
+
+
+def _parse_time(text: str) -> int | None:
+    text = text.strip()
+    if not text:
+        return None
+    matched = TIME.fullmatch(text)
+    if matched is None:
+        raise ValueError("时间格式无效，只支持 秒/天/周/月（可带小数）")
+    seconds = int(
+        (Decimal(matched[1]) * UNITS.get(matched[2], 1)).to_integral_value(
+            rounding=ROUND_CEILING
+        )
+    )
+    if seconds <= 0:
+        raise ValueError("禁言时间需大于 0")
+    if seconds > MUTE:
+        raise ValueError("单次禁言最多 30 天，更长请用永久禁言")
+    return seconds
+
+
+def _parse_target(text: str, usage: str) -> tuple[int, int | None]:
+    matched = TARGET.fullmatch(text.strip())
+    if matched is None:
+        raise ValueError(f"格式：{usage}")
+    return int(matched[1]), _parse_time(matched[2] or "")
+
+
+async def _run_mute(
+    bot: Bot,
+    event: MessageEvent,
+    group_id: int,
+    target: int,
+    seconds: int | None,
+    nickname: str = "",
+):
+    permanent_mute = seconds is None
+    label = COMMAND if permanent_mute else MUTE_COMMAND
+    if group_id <= 0:
+        await matcher.finish("群号无效")
+    if target <= 0:
+        await matcher.finish(f"查不到要{label}的人")
+    if target == event.self_id:
+        await matcher.finish(f"不能{label}机器人自己")
+    if is_master(target):
+        await matcher.finish(f"不能{label}主人")
+    nickname = nickname or await fetch_name(bot, group_id, target)
+    journal.trigger(event, label, f"群 {group_id} QQ {target}")
+    if permanent_mute:
+        if await set_permanent(bot, group_id, target, nickname):
+            await matcher.finish(f"已永久禁言 QQ {target}（群 {group_id}），正在撤回其消息")
+        await matcher.finish(
+            f"永久禁言失败：群 {group_id} QQ {target}，请确认机器人在群内且有管理员权限、目标在群中"
+        )
+    actor = "主人" if is_master(event.user_id) else "管理员"
+    if await ops.mute(bot, group_id, target, seconds, force=True):
+        log(
+            "mute",
+            f"{group_id} {target} 设置禁言 {seconds} 秒",
+            nickname=nickname,
+            action=f"禁言{duration(seconds)}",
+            reason=f"{actor}手动设置",
+        )
+        await matcher.finish(f"已禁言 QQ {target}（群 {group_id}）{duration(seconds)}")
+    await matcher.finish(
+        f"禁言失败：群 {group_id} QQ {target}，请确认机器人在群内且有管理员权限、目标在群中"
+    )
+
+
 @matcher.handle()
-async def _(bot: Bot, event: MessageEvent):
-    if not is_master(event.user_id):
+async def _(bot: Bot, event: GroupMessageEvent):
+    if not isinstance(event, GroupMessageEvent):
         return
-    nickname = ""
-    if isinstance(event, GroupMessageEvent):
-        if event.get_plaintext().strip() != COMMAND:
+    text = _command_text(event)
+    if text == COMMAND:
+        if not is_master(event.user_id):
+            if await is_admin_or_owner(bot, event):
+                await matcher.finish("永久禁言仅限主人使用")
             return
         reply = event.reply
         if reply is None:
             await matcher.finish("请回复要永久禁言的人的消息")
             return
-        group_id = event.group_id
-        target = reply.sender.user_id or 0
-        nickname = sender_name(reply.sender)
-    elif isinstance(event, PrivateMessageEvent):
-        remote = parse_remote(event)
-        if remote is None:
-            return
-        group_id, rest = remote
-        matched = PRIVATE_COMMAND.fullmatch(rest)
-        if matched is None:
-            return
-        target = int(matched[1])
-    else:
+        await _run_mute(
+            bot,
+            event,
+            event.group_id,
+            reply.sender.user_id or 0,
+            None,
+            sender_name(reply.sender),
+        )
         return
-    if group_id <= 0:
-        await matcher.finish("群号无效")
-    if target <= 0:
-        await matcher.finish("查不到要永久禁言的人")
-    if target == event.self_id:
-        await matcher.finish("不能永久禁言机器人自己")
-    if is_master(target):
-        await matcher.finish("不能永久禁言主人")
-    nickname = nickname or await fetch_name(bot, group_id, target)
-    journal.trigger(event, "永久禁言", f"群 {group_id} QQ {target}")
-    if await set_permanent(bot, group_id, target, nickname):
-        await matcher.finish(f"已永久禁言 QQ {target}（群 {group_id}），正在撤回其消息")
-    await matcher.finish(
-        f"永久禁言失败：群 {group_id} QQ {target}，请确认机器人在群内且有管理员权限、目标在群中"
-    )
+    if not text.startswith(MUTE_COMMAND):
+        return
+    master = is_master(event.user_id)
+    if not master and not await is_admin_or_owner(bot, event):
+        return
+    args = text[len(MUTE_COMMAND) :].strip()
+    usage = "禁言<QQ|@QQ> [时间]，或回复目标发送 禁言[时间]"
+    reply = event.reply
+    nickname = ""
+    try:
+        if "@" in args or reply is None:
+            target, seconds = _parse_target(args, usage)
+        else:
+            try:
+                seconds = _parse_time(args)
+            except ValueError:
+                if len(args.split()) < 2:
+                    raise
+                target, seconds = _parse_target(args, usage)
+            else:
+                target = reply.sender.user_id or 0
+                nickname = sender_name(reply.sender)
+    except ValueError as exc:
+        await matcher.finish(str(exc))
+        return
+    if seconds is None and not master:
+        await matcher.finish("永久禁言仅限主人使用")
+        return
+    await _run_mute(bot, event, event.group_id, target, seconds, nickname)
+
+
+@matcher.handle()
+async def _(bot: Bot, event: PrivateMessageEvent):
+    if not isinstance(event, PrivateMessageEvent):
+        return
+    remote = parse_remote(event)
+    if remote is None:
+        return
+    group_id, text = remote
+    if text.startswith(COMMAND):
+        args = text[len(COMMAND) :].strip()
+        try:
+            target, seconds = _parse_target(args, "在群<群号>永久禁言<QQ>")
+        except ValueError as exc:
+            await matcher.finish(str(exc))
+            return
+        if seconds is not None:
+            await matcher.finish("永久禁言不能指定时间")
+            return
+        await _run_mute(bot, event, group_id, target, None)
+        return
+    if not text.startswith(MUTE_COMMAND):
+        return
+    args = text[len(MUTE_COMMAND) :].strip()
+    try:
+        target, seconds = _parse_target(args, "在群<群号>禁言<QQ> [时间]")
+    except ValueError as exc:
+        await matcher.finish(str(exc))
+        return
+    await _run_mute(bot, event, group_id, target, seconds)
 
 
 @notice_matcher.handle()
