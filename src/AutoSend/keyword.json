@@ -1,13 +1,13 @@
 [
   {
     "keyword": "私服",
-    "reply": "本群禁止发私服/单机版",
+    "reply": "本群禁止传播私服/单机版",
     "regex": false,
     "greedy": true
   },
   {
     "keyword": "单机版",
-    "reply": "本群禁止发私服/单机版",
+    "reply": "本群禁止传播私服/单机版",
     "regex": false,
     "greedy": true
   }
