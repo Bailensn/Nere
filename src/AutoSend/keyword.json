@@ -1,7 +1,13 @@
 [
   {
-    "keyword": "官服eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIyYjAyNjY2My0yMTE1LTQ3ZTItYTJlYS01YWRlMjdiZTA4MzIiLCJqdGkiOiIxOGFiY2E2MS1iMzAzLTQxMjEtYTZiYy1jMTg4MWNmOWJhM2MiLCJraW5kIjoiY2xpZW50IiwiaWF0IjoxNzk3MDE2ODcxLCJleHAiOjQ5NTA2MTY4NzF9.M6JtmPX78vR76IwwPthM8ZfD91ZohckPXa62ZXhZ4KMeyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIyYjAyNjY2My0yMTE1LTQ3ZTItYTJlYS01YWRlMjdiZTA4MzIiLCJqdGkiOiIxOGFiY2E2MS1iMzAzLTQxMjEtYTZiYy1jMTg4MWNmOWJhM2MiLCJraW5kIjoiY2xpZW50IiwiaWF0IjoxNzk3MDE2ODcxLCJleHAiOjQ5NTA2MTY4NzF9.M6JtmPX78vR76IwwPthM8ZfD91ZohckPXa62ZXhZ4KM",
-    "reply": "官服请看群文件",
+    "keyword": "私服",
+    "reply": "本群禁止发私服/单机版",
+    "regex": false,
+    "greedy": true
+  },
+  {
+    "keyword": "单机版",
+    "reply": "本群禁止发私服/单机版",
     "regex": false,
     "greedy": true
   }
